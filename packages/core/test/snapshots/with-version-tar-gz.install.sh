@@ -626,10 +626,13 @@ verify_sha256() {
       # the same error-class conflation the expected-value side avoids.
       actual_checksum=$(shasum -a 256 "$archive_path") \
         || fail "failed to compute archive checksum"
-      # shasum prints "<digest>  <path>"; %% removes the longest match from the
-      # first space onward, leaving the digest field alone. This POSIX expansion
-      # replaces the awk that used to split the line, so observing shasum's exit
-      # status costs no extra process.
+      # shasum's ordinary output is "<digest>  <path>", so %% removing the
+      # longest match from the first space onward leaves the digest. This POSIX
+      # expansion replaces the awk that used to split the line, so observing
+      # shasum's exit status costs no extra process. shasum escapes the line and
+      # prefixes it with a backslash when the path holds a newline or backslash;
+      # that form is not decoded here, exactly as the replaced awk did not, and
+      # $archive_path only takes it if TMPDIR itself does.
       actual_checksum=${actual_checksum%% *}
       [ "$actual_checksum" = "$expected_checksum" ] || fail "archive checksum mismatch"
       ;;

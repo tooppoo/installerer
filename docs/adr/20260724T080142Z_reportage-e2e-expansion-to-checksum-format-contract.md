@@ -22,6 +22,8 @@ Expand the reportage suite with [`e2e/checksumFormatValidation.repor`](../../e2e
 - The `sha256sum` / `shasum` backend parity cases must stay in the Bun e2e.
   Selecting the fallback backend requires rewriting the snapshot's `CHECKSUM_COMMAND` assignment, which contradicts running the committed artifact as-is, and a PATH shim cannot hide the host's real `sha256sum` from `command -v`.
   This is the first concrete limit the pilot has hit, and it follows from using the snapshot as the system under test, not from reportage.
+  Lowercase normalization falls under the same limit: GNU `sha256sum -c` accepts an uppercase digest by itself, so only the `shasum` backend's byte-exact compare can observe whether normalization happened.
+  The `.repor` uppercase case therefore asserts acceptance, not normalization, and says so.
 - The Bun e2e keeps its own copy of every ported case.
   The two suites are additive evidence for each other until a decision to consolidate them is made.
 

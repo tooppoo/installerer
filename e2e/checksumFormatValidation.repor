@@ -6,11 +6,13 @@ document file {
 
   Shares the command registration of the sibling suite (see reportage.kdl and shims/): `installer` delegates to the snapshot, `uname` pins the target to linux/x86_64, and `curl` records each requested URL in curl.log while serving files from the workspace-local served/ mirror.
 
-  Every case pins `--version v1.0.0`, so no checksum-index scan runs and curl.log carries exactly the requests the checksum flow itself makes. That makes the request log the evidence for "a malformed checksum costs no archive download": the archive is published in served/ in every case, so its absence from curl.log can only mean the runtime stopped before requesting it.
+  Every case pins `--version v1.0.0`, so no checksum-index scan runs and curl.log carries exactly the requests the checksum flow itself makes. That makes the request log the evidence for "a malformed checksum costs no archive download": each rejecting case publishes the archive and asserts it is there, so its absence from curl.log can only mean the runtime stopped before requesting it.
 
-  The suite is Linux-only by design (the uname shim pins the target), so actions may assume GNU coreutils: `sha256sum` and `awk` have no BSD fallback.
+  Each rejecting case also pre-places a binary in the install directory, so "the existing install is untouched on failure" is asserted against real content rather than against a path that was never going to exist.
 
-  Not expressible here: the sha256sum/shasum backend parity cases. Selecting the fallback backend requires rewriting the snapshot's CHECKSUM_COMMAND assignment, and a PATH shim cannot hide the host's real sha256sum from `command -v`. Those cases stay in the Bun e2e.
+  The action lines below are Linux-only by design: `tar -czf`, `ls -A`, `stat -c %a`, and `sha256sum` are not all POSIX and have no BSD fallback here. That is a property of the host these actions run on, which the `uname` shim does not constrain — the shim only pins what the installer under test detects.
+
+  Not expressible here: the sha256sum/shasum backend parity cases, and with them any case that turns on lowercase normalization. Selecting the fallback backend requires rewriting the snapshot's CHECKSUM_COMMAND assignment, and a PATH shim cannot hide the host's real sha256sum from `command -v`. Those cases stay in the Bun e2e.
   ```
 }
 
@@ -27,6 +29,7 @@ case "a 63-character checksum is rejected as malformed without downloading the a
     #!/bin/sh
     echo rellog fixture
     ```
+  write <".local/bin/rellog"> "existing binary\n"
   # 63 characters: one short of a SHA-256 digest. The value is unrelated to the
   # archive's real hash, which is the point — format validation must reject it
   # before any comparison can happen.
@@ -35,9 +38,17 @@ case "a 63-character checksum is rejected as malformed without downloading the a
     ```
 
   $ mkdir -p served/tooppoo/rellog/releases/download/v1.0.0 tmp
-  # The archive is published, so its absence from curl.log below is a decision
-  # the runtime made, not a missing fixture.
   $ (cd payload && tar -czf ../served/tooppoo/rellog/releases/download/v1.0.0/rellog_v1.0.0_linux_x64.tar.gz bin/rellog)
+
+  # A failing action is not an error on its own, so the archive's presence is
+  # asserted rather than assumed: without this, every assertion below would also
+  # hold if the archive had never been published, and the curl.log evidence
+  # would prove nothing.
+  assert {
+    exit 0
+    file <"served/tooppoo/rellog/releases/download/v1.0.0/rellog_v1.0.0_linux_x64.tar.gz"> exists
+  }
+
   $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0
 
   assert {
@@ -50,8 +61,13 @@ case "a 63-character checksum is rejected as malformed without downloading the a
       stderr contains "checksum entry not found"
     }
     not {
-      file <".local/bin/rellog"> exists
+      stderr contains "failed to extract"
     }
+    # The rejected token is Release content and must not be echoed back.
+    not {
+      stderr contains "000000000000000000000000000000000000000000000000000000000000000"
+    }
+    file <".local/bin/rellog"> text_equals "existing binary\n"
     file <"curl.log"> text_equals ```
     https://github.com/tooppoo/rellog/releases/download/v1.0.0/checksums.txt
     ```
@@ -78,6 +94,7 @@ case "a 64-character checksum containing a non-hex character is rejected as malf
     #!/bin/sh
     echo rellog fixture
     ```
+  write <".local/bin/rellog"> "existing binary\n"
   # Exactly 64 characters, but the last one is 'g'.
   write <"served/tooppoo/rellog/releases/download/v1.0.0/checksums.txt"> ```
     000000000000000000000000000000000000000000000000000000000000000g  rellog_v1.0.0_linux_x64.tar.gz
@@ -85,14 +102,30 @@ case "a 64-character checksum containing a non-hex character is rejected as malf
 
   $ mkdir -p served/tooppoo/rellog/releases/download/v1.0.0 tmp
   $ (cd payload && tar -czf ../served/tooppoo/rellog/releases/download/v1.0.0/rellog_v1.0.0_linux_x64.tar.gz bin/rellog)
+
+  assert {
+    exit 0
+    file <"served/tooppoo/rellog/releases/download/v1.0.0/rellog_v1.0.0_linux_x64.tar.gz"> exists
+  }
+
   $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0
 
   assert {
     exit 1
     stderr contains "malformed checksum for rellog_v1.0.0_linux_x64.tar.gz: expected 64 hexadecimal characters"
     not {
-      file <".local/bin/rellog"> exists
+      stderr contains "archive checksum mismatch"
     }
+    not {
+      stderr contains "checksum entry not found"
+    }
+    not {
+      stderr contains "failed to extract"
+    }
+    not {
+      stderr contains "000000000000000000000000000000000000000000000000000000000000000g"
+    }
+    file <".local/bin/rellog"> text_equals "existing binary\n"
     file <"curl.log"> text_equals ```
     https://github.com/tooppoo/rellog/releases/download/v1.0.0/checksums.txt
     ```
@@ -110,7 +143,9 @@ document case {
   title "Uppercase checksum is accepted"
 
   description ```
-  An uppercase 64-hex checksum file installs successfully, proving the runtime normalizes the expected value instead of comparing it verbatim.
+  An uppercase 64-hex checksum file is accepted and installs, so the format check treats upper and lower case alike.
+
+  This case does not prove lowercase normalization: GNU `sha256sum -c` accepts an uppercase digest on its own, and this suite can only reach the sha256sum backend. Normalization is observable only through the shasum backend's byte-exact string compare, which the Bun e2e covers.
   ```
 }
 
@@ -142,6 +177,13 @@ case "an uppercase 64-hex checksum is accepted and installs" {
     ```
   }
 
+  $ stat -c %a .local/bin/rellog
+
+  assert {
+    exit 0
+    stdout text_equals "755\n"
+  }
+
   $ ls -A tmp
 
   assert {
@@ -163,6 +205,7 @@ case "a well-formed checksum the archive does not match is a mismatch, not malfo
     #!/bin/sh
     echo rellog fixture
     ```
+  write <".local/bin/rellog"> "existing binary\n"
   # A well-formed 64-hex token that no archive will hash to.
   write <"served/tooppoo/rellog/releases/download/v1.0.0/checksums.txt"> ```
     0000000000000000000000000000000000000000000000000000000000000000  rellog_v1.0.0_linux_x64.tar.gz
@@ -170,6 +213,12 @@ case "a well-formed checksum the archive does not match is a mismatch, not malfo
 
   $ mkdir -p served/tooppoo/rellog/releases/download/v1.0.0 tmp
   $ (cd payload && tar -czf ../served/tooppoo/rellog/releases/download/v1.0.0/rellog_v1.0.0_linux_x64.tar.gz bin/rellog)
+
+  assert {
+    exit 0
+    file <"served/tooppoo/rellog/releases/download/v1.0.0/rellog_v1.0.0_linux_x64.tar.gz"> exists
+  }
+
   $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0
 
   assert {
@@ -179,8 +228,9 @@ case "a well-formed checksum the archive does not match is a mismatch, not malfo
       stderr contains "malformed checksum"
     }
     not {
-      file <".local/bin/rellog"> exists
+      stderr contains "failed to extract"
     }
+    file <".local/bin/rellog"> text_equals "existing binary\n"
     # Unlike the malformed cases, the archive was fetched: the format check
     # passed, so only the comparison could reject this value.
     file <"curl.log"> text_equals ```
