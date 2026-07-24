@@ -145,7 +145,7 @@ document case {
   description ```
   An uppercase 64-hex checksum file is accepted and installs, so the format check treats upper and lower case alike.
 
-  This case does not prove lowercase normalization: GNU `sha256sum -c` accepts an uppercase digest on its own, and this suite can only reach the sha256sum backend. Normalization is observable only through the shasum backend's byte-exact string compare, which the Bun e2e covers.
+  This case also proves lowercase normalization. The runtime no longer delegates the comparison to `sha256sum -c`, which would accept an uppercase digest on its own; both backends now compute a digest and compare it byte for byte against the normalized value, so an uppercase file could not install unless normalization had run.
   ```
 }
 

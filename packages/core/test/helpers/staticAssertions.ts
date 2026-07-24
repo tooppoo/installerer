@@ -100,6 +100,14 @@ function assertRuntimeStructure(script: string): void {
   expect(script).toContain('fail "sha256sum or shasum is required"');
 }
 
+/** Drops whole-line shell comments so an assertion matches code, not prose. */
+function withoutComments(script: string): string {
+  return script
+    .split("\n")
+    .filter((line) => !/^\s*#/.test(line))
+    .join("\n");
+}
+
 function assertChecksumVerification(script: string): void {
   // Lookup is exact string equality on the raw asset name — never a regex,
   // glob, or the URL-encoded path segment.
@@ -107,8 +115,14 @@ function assertChecksumVerification(script: string): void {
   expect(script).not.toContain('name="$archive_path_segment"');
   expect(script).not.toMatch(/grep[^\n]*checksum/);
 
-  expect(script).toContain("sha256sum -c");
-  expect(script).toContain("shasum -a 256");
+  // Both backends compute a digest for the runtime to compare itself. Handing
+  // the comparison to `sha256sum -c` would report a read or compute failure
+  // with a mismatch's exit status, which is the conflation issue #43 removed.
+  expect(script).toContain('actual_checksum=$(sha256sum "$archive_path")');
+  expect(script).toContain('actual_checksum=$(shasum -a 256 "$archive_path")');
+  // Comments are stripped first: the runtime explains why it rejects the `-c`
+  // form, so matching the raw text would find that explanation, not a call.
+  expect(withoutComments(script)).not.toContain("sha256sum -c");
   expect(script).toContain('fail "archive checksum mismatch"');
 
   // A malformed expected checksum is its own error class, and the rejected
@@ -127,9 +141,13 @@ function assertChecksumVerification(script: string): void {
   );
 
   // Both backends compare against the same normalized value, so an uppercase
-  // checksum file cannot be accepted by one and rejected by the other.
+  // checksum file cannot be accepted by one and rejected by the other. The
+  // result is re-validated rather than trusted from the pipeline's status,
+  // which reports only tr's.
   expect(script).toContain(
-    `expected_checksum=$(printf '%s' "$expected_checksum" | tr 'ABCDEF' 'abcdef') \\`,
+    `  expected_checksum=$(printf '%s' "$expected_checksum" | tr 'ABCDEF' 'abcdef')
+  is_valid_sha256_hex "$expected_checksum" \\
+    || fail "failed to normalize the expected checksum for $archive_asset_name"`,
   );
 }
 

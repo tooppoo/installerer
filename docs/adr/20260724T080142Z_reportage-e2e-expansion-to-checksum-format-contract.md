@@ -24,6 +24,7 @@ Expand the reportage suite with [`e2e/checksumFormatValidation.repor`](../../e2e
   This is the first concrete limit the pilot has hit, and it follows from using the snapshot as the system under test, not from reportage.
   Lowercase normalization falls under the same limit: GNU `sha256sum -c` accepts an uppercase digest by itself, so only the `shasum` backend's byte-exact compare can observe whether normalization happened.
   The `.repor` uppercase case therefore asserts acceptance, not normalization, and says so.
+  ([The both-backends comparison ADR](20260724T183708Z_runtime-compares-checksums-itself-on-both-backends.md) later removed `sha256sum -c` from the runtime, which lifted this normalization limit; the backend-selection limit above is unaffected.)
 - The Bun e2e keeps its own copy of every ported case.
   The two suites are additive evidence for each other until a decision to consolidate them is made.
 

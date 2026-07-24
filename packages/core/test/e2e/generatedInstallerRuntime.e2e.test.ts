@@ -428,6 +428,10 @@ describe("failure handling", () => {
     // value or as a mismatch (issue #43).
     expect(run.stderr).not.toContain("malformed checksum");
     expect(run.stderr).not.toContain("archive checksum mismatch");
+    // Resolution moved ahead of the archive download, so an unusable checksum
+    // file costs no transfer. The archive is served here, so its absence from
+    // the request log is a runtime decision, not a missing fixture (issue #43).
+    expectRequests([`/${OWNER}/${REPO}/releases/download/v1.0.0/${CHECKSUM_FILE_NAME}`]);
     expect(readFileSync(existing, "utf8")).toBe("existing binary\n");
     expect(run.leftoverTmpEntries).toEqual([]);
   });
@@ -563,8 +567,17 @@ describe.each(CHECKSUM_BACKENDS)(
   },
 );
 
-describe("shasum backend failure classification", () => {
-  test("a shasum that cannot compute a digest is a compute failure, not a mismatch", async () => {
+/**
+ * Both backends must classify a compute failure the same way. The sha256sum
+ * case is the one that regresses silently: delegating the compare to
+ * `sha256sum -c` passes every other test here while reporting a broken command
+ * as a tampered download, on the backend nearly every Linux host selects.
+ */
+describe.each([
+  { backend: "sha256sum", shim: "sha256sum", build: testScript },
+  { backend: "shasum", shim: "shasum", build: scriptWithShasumBackend },
+])("$backend backend failure classification", ({ shim, build }) => {
+  test("a checksum command that cannot compute a digest is a compute failure, not a mismatch", async () => {
     const archive = buildArchive("tar.gz", [{ path: "bin/demo", content: PINNED_BINARY }]);
     const assetName = "demo_v1.0.0_linux_x86_64.tar.gz";
     server.setTaggedRelease(OWNER, REPO, "v1.0.0", {
@@ -573,13 +586,14 @@ describe("shasum backend failure classification", () => {
     });
 
     // The checksum file carries the archive's real digest, so a mismatch is
-    // impossible here: only a masked shasum failure could produce one.
+    // impossible here: only a masked command failure could produce one. Each
+    // row shims just the command its own backend runs, and selection still
+    // lands on that backend either way — the shim keeps `command -v sha256sum`
+    // succeeding, which is also what the rewritten script's shasum row needs.
     const env = createInstallerRunEnv({
-      commandShims: { shasum: "#!/bin/sh\nexit 1\n" },
+      commandShims: { [shim]: "#!/bin/sh\nexit 1\n" },
     });
-    const run = await env.run(scriptWithShasumBackend(WITH_VERSION_CONFIG), {
-      args: ["--version", "v1.0.0"],
-    });
+    const run = await env.run(build(WITH_VERSION_CONFIG), { args: ["--version", "v1.0.0"] });
 
     expect(run.status).toBe(1);
     expect(run.stderr).toContain("failed to compute archive checksum");
