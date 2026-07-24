@@ -32,6 +32,8 @@ Run a deliberately small reportage pilot alongside the existing Bun e2e:
 
 Expansion beyond the three cases, or replacement of the Bun e2e, requires a follow-up decision that weighs the pilot's observed fidelity and maintenance cost; abandoning the pilot means removing the `.repor` suite, the shims, `reportage.kdl`, and the Justfile/CI wiring together.
 
+That follow-up decision was made in [the checksum format contract expansion ADR](20260724T080142Z_reportage-e2e-expansion-to-checksum-format-contract.md), which adds a second `.repor` suite and records the first fidelity limit the pilot hit. The scope stated above is the pilot's original scope and is left as written.
+
 ## Alternatives Considered
 
 ### Port the Bun e2e wholesale to reportage
