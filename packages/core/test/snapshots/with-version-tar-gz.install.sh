@@ -630,13 +630,15 @@ verify_sha256() {
   # Neither command is piped into awk: a pipeline reports only its last
   # command's status, so the compute failure would be masked and reported as a
   # mismatch — the same error-class conflation the expected-value side avoids.
+  # Both take -- because $archive_path is $tmpdir-derived and a relative TMPDIR
+  # beginning with '-' would otherwise turn the path into an option.
   case "$CHECKSUM_COMMAND" in
     sha256sum)
-      actual_checksum=$(sha256sum "$archive_path") \
+      actual_checksum=$(sha256sum -- "$archive_path") \
         || fail "failed to compute archive checksum"
       ;;
     shasum)
-      actual_checksum=$(shasum -a 256 "$archive_path") \
+      actual_checksum=$(shasum -a 256 -- "$archive_path") \
         || fail "failed to compute archive checksum"
       ;;
     *)

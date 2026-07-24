@@ -26,6 +26,9 @@ What changes is which failures are distinguishable.
 Two consequences of the shape are recorded here so they are not undone as incidental:
 
 - Neither command may be piped into `awk` or any other filter, because a pipeline reports only its last command's status and would re-mask the compute failure.
+- Both invocations pass `--` before the path.
+  The old `-c` form fed the path through stdin, where it was always a filename; as an argument a leading `-` is an option, which a relative `TMPDIR` beginning with `-` would produce.
+  This matches how the rest of the runtime already terminates options at every argv boundary it controls.
 - `resolve_expected_checksum` re-validates the normalized value with `is_valid_sha256_hex` rather than inferring success from the `printf`-into-`tr` pipeline, which reports only `tr`'s status.
   The invariant the comparison depends on is therefore enforced, not assumed.
 

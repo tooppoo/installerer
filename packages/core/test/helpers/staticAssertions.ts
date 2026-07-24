@@ -118,8 +118,10 @@ function assertChecksumVerification(script: string): void {
   // Both backends compute a digest for the runtime to compare itself. Handing
   // the comparison to `sha256sum -c` would report a read or compute failure
   // with a mismatch's exit status, which is the conflation issue #43 removed.
-  expect(script).toContain('actual_checksum=$(sha256sum "$archive_path")');
-  expect(script).toContain('actual_checksum=$(shasum -a 256 "$archive_path")');
+  // `--` included deliberately: $archive_path is $tmpdir-derived, so a relative
+  // TMPDIR beginning with `-` would otherwise be read as an option.
+  expect(script).toContain('actual_checksum=$(sha256sum -- "$archive_path")');
+  expect(script).toContain('actual_checksum=$(shasum -a 256 -- "$archive_path")');
   // Comments are stripped first: the runtime explains why it rejects the `-c`
   // form, so matching the raw text would find that explanation, not a call.
   expect(withoutComments(script)).not.toContain("sha256sum -c");

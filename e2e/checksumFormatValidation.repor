@@ -12,7 +12,7 @@ document file {
 
   The action lines below are Linux-only by design: `tar -czf`, `ls -A`, `stat -c %a`, and `sha256sum` are not all POSIX and have no BSD fallback here. That is a property of the host these actions run on, which the `uname` shim does not constrain — the shim only pins what the installer under test detects.
 
-  Not expressible here: the sha256sum/shasum backend parity cases, and with them any case that turns on lowercase normalization. Selecting the fallback backend requires rewriting the snapshot's CHECKSUM_COMMAND assignment, and a PATH shim cannot hide the host's real sha256sum from `command -v`. Those cases stay in the Bun e2e.
+  Not expressible here: the sha256sum/shasum backend parity cases. Selecting the fallback backend requires rewriting the snapshot's CHECKSUM_COMMAND assignment, and a PATH shim cannot hide the host's real sha256sum from `command -v`. Those cases stay in the Bun e2e. Lowercase normalization is no longer part of that limit — both backends now compute a digest and compare it byte for byte, so the uppercase case below observes normalization through the sha256sum backend alone.
   ```
 }
 
