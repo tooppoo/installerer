@@ -476,8 +476,9 @@ const CHECKSUM_BACKENDS = [
   { backend: "shasum", build: scriptWithShasumBackend },
 ];
 
-for (const { backend, build } of CHECKSUM_BACKENDS) {
-  describe(`expected checksum format validation under the ${backend} backend (issue #43)`, () => {
+describe.each(CHECKSUM_BACKENDS)(
+  "expected checksum format validation under the $backend backend (issue #43)",
+  ({ build }) => {
     const archive = buildArchive("tar.gz", [{ path: "bin/demo", content: PINNED_BINARY }]);
     const assetName = "demo_v1.0.0_linux_x86_64.tar.gz";
     const pinArgs = ["--version", "v1.0.0"];
@@ -559,8 +560,8 @@ for (const { backend, build } of CHECKSUM_BACKENDS) {
       expect(readFileSync(existing, "utf8")).toBe("existing binary\n");
       expect(run.leftoverTmpEntries).toEqual([]);
     });
-  });
-}
+  },
+);
 
 describe("shasum backend failure classification", () => {
   test("a shasum that cannot compute a digest is a compute failure, not a mismatch", async () => {
