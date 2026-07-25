@@ -1,0 +1,248 @@
+document file {
+  title "Expected checksum format validation (with-version tar.gz snapshot)"
+
+  description ```
+  Port of the issue #43 checksum format cases from generatedInstallerRuntime.e2e.test.ts, run against the committed snapshot with-version-tar-gz.install.sh.
+
+  Shares the command registration of the sibling suite (see reportage.kdl and shims/): `installer` delegates to the snapshot, `uname` pins the target to linux/x86_64, and `curl` records each requested URL in curl.log while serving files from the workspace-local served/ mirror.
+
+  Every case pins `--version v1.0.0`, so no checksum-index scan runs and curl.log carries exactly the requests the checksum flow itself makes. That makes the request log the evidence for "a malformed checksum costs no archive download": each rejecting case publishes the archive and asserts it is there, so its absence from curl.log can only mean the runtime stopped before requesting it.
+
+  Each rejecting case also pre-places a binary in the install directory, so "the existing install is untouched on failure" is asserted against real content rather than against a path that was never going to exist.
+
+  The action lines below are Linux-only by design: `tar -czf`, `ls -A`, `stat -c %a`, and `sha256sum` are not all POSIX and have no BSD fallback here. That is a property of the host these actions run on, which the `uname` shim does not constrain — the shim only pins what the installer under test detects.
+
+  Not expressible here: the sha256sum/shasum backend parity cases. Selecting the fallback backend requires rewriting the snapshot's CHECKSUM_COMMAND assignment, and a PATH shim cannot hide the host's real sha256sum from `command -v`. Those cases stay in the Bun e2e. Lowercase normalization is no longer part of that limit — both backends now compute a digest and compare it byte for byte, so the uppercase case below observes normalization through the sha256sum backend alone.
+  ```
+}
+
+document case {
+  title "Malformed checksum: wrong length"
+
+  description ```
+  A 63-character token is rejected as malformed before the archive is downloaded, and is reported as neither a mismatch nor a missing entry.
+  ```
+}
+
+case "a 63-character checksum is rejected as malformed without downloading the archive" {
+  write <"payload/bin/rellog"> ```
+    #!/bin/sh
+    echo rellog fixture
+    ```
+  write <".local/bin/rellog"> "existing binary\n"
+  # 63 characters: one short of a SHA-256 digest. The value is unrelated to the
+  # archive's real hash, which is the point — format validation must reject it
+  # before any comparison can happen.
+  write <"served/tooppoo/rellog/releases/download/v1.0.0/checksums.txt"> ```
+    000000000000000000000000000000000000000000000000000000000000000  rellog_v1.0.0_linux_x64.tar.gz
+    ```
+
+  $ mkdir -p served/tooppoo/rellog/releases/download/v1.0.0 tmp
+  $ (cd payload && tar -czf ../served/tooppoo/rellog/releases/download/v1.0.0/rellog_v1.0.0_linux_x64.tar.gz bin/rellog)
+
+  # A failing action is not an error on its own, so the archive's presence is
+  # asserted rather than assumed: without this, every assertion below would also
+  # hold if the archive had never been published, and the curl.log evidence
+  # would prove nothing.
+  assert {
+    exit 0
+    file <"served/tooppoo/rellog/releases/download/v1.0.0/rellog_v1.0.0_linux_x64.tar.gz"> exists
+  }
+
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0
+
+  assert {
+    exit 1
+    stderr contains "malformed checksum for rellog_v1.0.0_linux_x64.tar.gz: expected 64 hexadecimal characters"
+    not {
+      stderr contains "archive checksum mismatch"
+    }
+    not {
+      stderr contains "checksum entry not found"
+    }
+    not {
+      stderr contains "failed to extract"
+    }
+    # The rejected token is Release content and must not be echoed back.
+    not {
+      stderr contains "000000000000000000000000000000000000000000000000000000000000000"
+    }
+    file <".local/bin/rellog"> text_equals "existing binary\n"
+    file <"curl.log"> text_equals ```
+    https://github.com/tooppoo/rellog/releases/download/v1.0.0/checksums.txt
+    ```
+  }
+
+  $ ls -A tmp
+
+  assert {
+    exit 0
+    stdout empty
+  }
+}
+
+document case {
+  title "Malformed checksum: non-hex character"
+
+  description ```
+  A token of the right length carrying a character outside `[0-9A-Fa-f]` is rejected the same way, so length alone is not what the runtime checks.
+  ```
+}
+
+case "a 64-character checksum containing a non-hex character is rejected as malformed" {
+  write <"payload/bin/rellog"> ```
+    #!/bin/sh
+    echo rellog fixture
+    ```
+  write <".local/bin/rellog"> "existing binary\n"
+  # Exactly 64 characters, but the last one is 'g'.
+  write <"served/tooppoo/rellog/releases/download/v1.0.0/checksums.txt"> ```
+    000000000000000000000000000000000000000000000000000000000000000g  rellog_v1.0.0_linux_x64.tar.gz
+    ```
+
+  $ mkdir -p served/tooppoo/rellog/releases/download/v1.0.0 tmp
+  $ (cd payload && tar -czf ../served/tooppoo/rellog/releases/download/v1.0.0/rellog_v1.0.0_linux_x64.tar.gz bin/rellog)
+
+  assert {
+    exit 0
+    file <"served/tooppoo/rellog/releases/download/v1.0.0/rellog_v1.0.0_linux_x64.tar.gz"> exists
+  }
+
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0
+
+  assert {
+    exit 1
+    stderr contains "malformed checksum for rellog_v1.0.0_linux_x64.tar.gz: expected 64 hexadecimal characters"
+    not {
+      stderr contains "archive checksum mismatch"
+    }
+    not {
+      stderr contains "checksum entry not found"
+    }
+    not {
+      stderr contains "failed to extract"
+    }
+    not {
+      stderr contains "000000000000000000000000000000000000000000000000000000000000000g"
+    }
+    file <".local/bin/rellog"> text_equals "existing binary\n"
+    file <"curl.log"> text_equals ```
+    https://github.com/tooppoo/rellog/releases/download/v1.0.0/checksums.txt
+    ```
+  }
+
+  $ ls -A tmp
+
+  assert {
+    exit 0
+    stdout empty
+  }
+}
+
+document case {
+  title "Uppercase checksum is accepted"
+
+  description ```
+  An uppercase 64-hex checksum file is accepted and installs, so the format check treats upper and lower case alike.
+
+  This case also proves lowercase normalization. The runtime no longer delegates the comparison to `sha256sum -c`, which would accept an uppercase digest on its own; both backends now compute a digest and compare it byte for byte against the normalized value, so an uppercase file could not install unless normalization had run.
+  ```
+}
+
+case "an uppercase 64-hex checksum is accepted and installs" {
+  write <"payload/bin/rellog"> ```
+    #!/bin/sh
+    echo rellog fixture
+    ```
+
+  $ mkdir -p served/tooppoo/rellog/releases/download/v1.0.0 tmp
+  $ (cd payload && tar -czf ../served/tooppoo/rellog/releases/download/v1.0.0/rellog_v1.0.0_linux_x64.tar.gz bin/rellog)
+  # toupper on the digest field only: uppercasing the whole line would corrupt
+  # the filename column, which must stay an exact match for the asset name.
+  $ (cd served/tooppoo/rellog/releases/download/v1.0.0 && sha256sum rellog_v1.0.0_linux_x64.tar.gz | awk '{ print toupper($1) "  " $2 }' > checksums.txt)
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0
+
+  assert {
+    exit 0
+    stderr empty
+    stdout contains "installed rellog to "
+    stdout contains "/.local/bin/rellog"
+    file <".local/bin/rellog"> text_equals ```
+    #!/bin/sh
+    echo rellog fixture
+    ```
+    file <"curl.log"> text_equals ```
+    https://github.com/tooppoo/rellog/releases/download/v1.0.0/checksums.txt
+    https://github.com/tooppoo/rellog/releases/download/v1.0.0/rellog_v1.0.0_linux_x64.tar.gz
+    ```
+  }
+
+  $ stat -c %a .local/bin/rellog
+
+  assert {
+    exit 0
+    stdout text_equals "755\n"
+  }
+
+  $ ls -A tmp
+
+  assert {
+    exit 0
+    stdout empty
+  }
+}
+
+document case {
+  title "Well-formed checksum the archive does not match"
+
+  description ```
+  The mismatch counterpart of the malformed cases: a token of the correct shape that the downloaded archive does not match is reported as a mismatch, and the archive is fetched before that conclusion can be reached.
+  ```
+}
+
+case "a well-formed checksum the archive does not match is a mismatch, not malformed" {
+  write <"payload/bin/rellog"> ```
+    #!/bin/sh
+    echo rellog fixture
+    ```
+  write <".local/bin/rellog"> "existing binary\n"
+  # A well-formed 64-hex token that no archive will hash to.
+  write <"served/tooppoo/rellog/releases/download/v1.0.0/checksums.txt"> ```
+    0000000000000000000000000000000000000000000000000000000000000000  rellog_v1.0.0_linux_x64.tar.gz
+    ```
+
+  $ mkdir -p served/tooppoo/rellog/releases/download/v1.0.0 tmp
+  $ (cd payload && tar -czf ../served/tooppoo/rellog/releases/download/v1.0.0/rellog_v1.0.0_linux_x64.tar.gz bin/rellog)
+
+  assert {
+    exit 0
+    file <"served/tooppoo/rellog/releases/download/v1.0.0/rellog_v1.0.0_linux_x64.tar.gz"> exists
+  }
+
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0
+
+  assert {
+    exit 1
+    stderr contains "archive checksum mismatch"
+    not {
+      stderr contains "malformed checksum"
+    }
+    not {
+      stderr contains "failed to extract"
+    }
+    file <".local/bin/rellog"> text_equals "existing binary\n"
+    # Unlike the malformed cases, the archive was fetched: the format check
+    # passed, so only the comparison could reject this value.
+    file <"curl.log"> text_equals ```
+    https://github.com/tooppoo/rellog/releases/download/v1.0.0/checksums.txt
+    https://github.com/tooppoo/rellog/releases/download/v1.0.0/rellog_v1.0.0_linux_x64.tar.gz
+    ```
+  }
+
+  $ ls -A tmp
+
+  assert {
+    exit 0
+    stdout empty
+  }
+}
