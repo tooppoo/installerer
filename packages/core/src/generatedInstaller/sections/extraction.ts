@@ -31,11 +31,11 @@ export function renderExtractArchive(): string {
 require_unique_archive_entry() {
   # Two counts, because the name the runtime demands and the names an extraction
   # would accept are not the same set. Exact counts entries stored under exactly
-  # this path; total also counts entries that only spell it differently, because
-  # BSD tar matches those for the operand "bin/demo" while GNU tar matches none
-  # of them. Counting exact names alone would let an archive holding two such
-  # spellings pass as unique and then let extraction order pick the winner on
-  # macOS — the ambiguity this check exists to reject.
+  # the configured path; total also counts entries that only spell it
+  # differently, because BSD tar matches those for the configured path while GNU
+  # tar matches none of them. Counting exact names alone would let an archive
+  # holding two such spellings pass as unique and then let extraction order pick
+  # the winner on macOS — the ambiguity this check exists to reject.
   #
   # The normalization mirrors what libarchive's matcher does, as a rule rather
   # than a list of examples: it skips a "." component anywhere in the name, not

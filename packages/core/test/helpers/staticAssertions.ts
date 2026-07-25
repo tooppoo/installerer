@@ -208,6 +208,10 @@ function assertArchiveEntryValidation(script: string): void {
   expect(script).toContain(`while (name ~ /^\\.\\//) name = substr(name, 3)`);
   expect(script).toContain(`while (name ~ /\\/\\.\\//) gsub(/\\/\\.\\//, "/", name)`);
   expect(script).toContain(`gsub(/\\/\\/+/, "/", name)`);
+  // A trailing "/." is the one spelling no e2e fixture can carry — a staged
+  // file cannot be named "bin/demo/." on any filesystem — so this assertion is
+  // the only thing standing between deleting the line and a silent regression.
+  expect(script).toContain(`sub(/\\/\\.$/, "", name)`);
   expect(script).toContain('[ "$exact_entry_matches" = "1" ]');
   expect(script).toContain('[ "$total_entry_matches" = "1" ]');
 
