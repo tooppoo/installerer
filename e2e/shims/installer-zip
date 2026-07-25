@@ -1,0 +1,6 @@
+#!/bin/sh
+# Same delegation as the `installer` shim, for the committed zip snapshot: the
+# archive entry contract must hold on `unzip` as well as on `tar`, and only a
+# zip-format installer exercises that path.
+set -u
+exec sh -- "$(dirname -- "$0")/../../packages/core/test/snapshots/without-version-zip.install.sh" "$@"

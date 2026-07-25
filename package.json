@@ -19,7 +19,6 @@
     "docs:generate": "bun scripts/generate-runtime-dependency-docs.ts && bun scripts/generate-exit-code-docs.ts && bun run --cwd apps/web docs:generate",
     "docs:check": "bun scripts/generate-runtime-dependency-docs.ts --check && bun scripts/generate-exit-code-docs.ts --check && bun run --cwd apps/web docs:check",
     "test": "bun test",
-    "test:archive-entry-e2e": "bun --config=scripts/ci/bunfig.single-suite.toml test packages/core/test/e2e/archiveEntryValidation.e2e.test.ts",
     "test:update-snapshots": "UPDATE_INSTALLER_SNAPSHOTS=1 bun test",
     "lint": "oxlint --deny-warnings .",
     "check:boundaries": "bun scripts/ci/check-package-boundaries.ts",

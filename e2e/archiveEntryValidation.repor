@@ -1,0 +1,714 @@
+document file {
+  title "Archive entry uniqueness and extracted entry type (issue #39)"
+
+  description ```
+  The generated installer must settle which archive entry it may extract before
+  it extracts anything, and must reject what extraction produces unless it is a
+  regular file. Every case here runs a committed snapshot against the host's
+  real `tar` / `unzip` / `zip`, because the behavior under test is exactly what
+  those tools do with an archive the runtime did not build: entry order, entry
+  types, and how a member operand is matched.
+
+  Two snapshots are the SUT. `installer` is with-version-tar-gz.install.sh
+  (tooppoo/rellog, binary.pathInArchive bin/rellog, asset
+  rellog_v1.0.0_linux_x64.tar.gz, checksums.txt, install dir $HOME/.local/bin),
+  driven as a pinned install so no checksum-index scan is involved.
+  `installer-zip` is without-version-zip.install.sh (tooppoo/installerer-demo,
+  binary.pathInArchive bin/demo, asset demo_linux_x86_64.zip, SHA256SUMS,
+  install dir ~/bin), driven as a versionless latest install. `curl` and
+  `uname` are the shared shims: no network access happens, and the target is
+  pinned to linux/x86_64.
+
+  Unlike the other suites here, this file avoids GNU-only tooling (`stat -c`, a
+  bare `sha256sum`) so the same cases can run on macOS CI, where `tar` is BSD
+  tar and `unzip` is Info-ZIP. That is the point of the file: the two tar
+  families match member operands differently, and the runtime must reach the
+  same verdict on both.
+
+  Temporary-workspace cleanup is asserted on representative cases (a success, a
+  pre-extraction rejection, a listing failure, and a post-extraction rejection)
+  rather than on all of them: it is trap behavior that does not vary with the
+  archive, and generatedInstallerRuntime.repor already covers it on the install
+  paths.
+  ```
+}
+
+before_each {
+  write <"tools/checksum.sh"> ```
+    # Writes "<digest>  <asset>" next to the asset, as a release publishes it.
+    # `sha256sum` is GNU-only and `shasum` is what macOS ships, so the digest
+    # tool is chosen at run time instead of assumed.
+    set -eu
+    dir=$1
+    asset=$2
+    checksum_file=$3
+    cd "$dir"
+    if command -v sha256sum >/dev/null 2>&1; then
+      sha256sum "$asset" > "$checksum_file"
+    else
+      shasum -a 256 "$asset" > "$checksum_file"
+    fi
+    ```
+
+  write <"tools/publish-tar.sh"> ```
+    # Publishes the tar.gz asset the `installer` command downloads. "$@" is
+    # handed to `tar -czf` verbatim, so each case decides which entries the
+    # archive holds and under which stored names — including one name repeated
+    # across two `-C` directories, which is how a duplicate entry is built.
+    set -eu
+    dir=served/tooppoo/rellog/releases/download/v1.0.0
+    asset=rellog_v1.0.0_linux_x64.tar.gz
+    mkdir -p "$dir" tmp
+    tar -czf "$dir/$asset" "$@"
+    sh tools/checksum.sh "$dir" "$asset" checksums.txt
+    ```
+
+  write <"tools/publish-zip.sh"> ```
+    # Publishes an already-built zip as the asset the `installer-zip` command
+    # downloads. The zip itself is built by each case, because its entry names
+    # and entry types are what the cases vary.
+    set -eu
+    built=$1
+    dir=served/tooppoo/installerer-demo/releases/latest/download
+    asset=demo_linux_x86_64.zip
+    mkdir -p "$dir" tmp
+    mv -- "$built" "$dir/$asset"
+    sh tools/checksum.sh "$dir" "$asset" SHA256SUMS
+    ```
+}
+
+document case {
+  title "tar.gz: exactly one entry"
+
+  description ```
+  The accepting case, with a near-miss name on either side of the configured
+  path and a symlink at an unrelated path: the check counts whole-name matches
+  only, and looks at the target entry alone rather than at the rest of the
+  archive.
+  ```
+}
+
+case "tar.gz installs when exactly one entry carries the configured path" {
+  write <"payload/bin/rellog"> ```
+    #!/bin/sh
+    echo rellog fixture
+    ```
+  write <"payload/bin/rellog-extra"> "not the binary\n"
+
+  $ ln -s /etc/passwd payload/bin/other
+  $ sh tools/publish-tar.sh -C payload bin/rellog-extra bin/rellog bin/other
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0
+
+  assert {
+    exit 0
+    stderr empty
+    file <".local/bin/rellog"> text_equals ```
+      #!/bin/sh
+      echo rellog fixture
+      ```
+  }
+
+  $ ls -A tmp
+
+  assert {
+    exit 0
+    stdout empty
+  }
+}
+
+document case {
+  title "tar.gz: two entries under the configured path"
+
+  description ```
+  Which of the two an extraction yields depends on entry order and on the
+  extracting tool, and `unzip` does not even decide it silently — it stops to
+  ask whether to replace the first one, reading the answer from the installer's
+  own stdin. Neither outcome is a binary the install may trust, so the
+  ambiguity is rejected before anything is extracted.
+  ```
+}
+
+case "tar.gz rejects two entries carrying the configured path" {
+  write <"first/bin/rellog"> "first entry\n"
+  write <"second/bin/rellog"> "second entry\n"
+  write <".local/bin/rellog"> "existing binary\n"
+
+  $ sh tools/publish-tar.sh -C "$PWD/first" bin/rellog -C "$PWD/second" bin/rellog
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0
+
+  assert {
+    exit 1
+    stderr contains "archive contains 2 entries matching bin/rellog"
+    # The ambiguity is its own error class, reported before any extraction.
+    not {
+      stderr contains "failed to extract"
+    }
+    not {
+      stderr contains "archive entry not found"
+    }
+    file <".local/bin/rellog"> text_equals "existing binary\n"
+  }
+
+  $ ls -A tmp
+
+  assert {
+    exit 0
+    stdout empty
+  }
+}
+
+case "tar.gz reports a missing entry as missing, not as a failed extraction" {
+  write <"payload/README"> "no binary here\n"
+  write <".local/bin/rellog"> "existing binary\n"
+
+  $ sh tools/publish-tar.sh -C payload README
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0
+
+  assert {
+    exit 1
+    stderr contains "archive entry not found: bin/rellog"
+    not {
+      stderr contains "failed to extract"
+    }
+    file <".local/bin/rellog"> text_equals "existing binary\n"
+  }
+}
+
+document case {
+  title "tar.gz: names that are not the configured path"
+
+  description ```
+  A name that extends, ends with, or nests under the configured path is not a
+  match. Each case publishes only the near-miss entry, so an implementation
+  matching on a substring or on a path prefix would install it.
+  ```
+}
+
+case "tar.gz does not accept an entry name that only extends the configured path" {
+  write <"payload/bin/rellog-2"> "not the binary\n"
+
+  $ sh tools/publish-tar.sh -C payload bin/rellog-2
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0
+
+  assert {
+    exit 1
+    stderr contains "archive entry not found: bin/rellog"
+    not {
+      file <".local/bin/rellog"> exists
+    }
+  }
+}
+
+case "tar.gz does not accept an entry name that only ends with the configured path" {
+  write <"payload/prefix-bin/rellog"> "not the binary\n"
+
+  $ sh tools/publish-tar.sh -C payload prefix-bin/rellog
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0
+
+  assert {
+    exit 1
+    stderr contains "archive entry not found: bin/rellog"
+    not {
+      file <".local/bin/rellog"> exists
+    }
+  }
+}
+
+case "tar.gz does not accept an entry name that only nests under the configured path" {
+  write <"payload/bin/rellog/inner"> "not the binary\n"
+
+  $ sh tools/publish-tar.sh -C payload bin/rellog/inner
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0
+
+  assert {
+    exit 1
+    stderr contains "archive entry not found: bin/rellog"
+    not {
+      file <".local/bin/rellog"> exists
+    }
+  }
+}
+
+document case {
+  title "tar.gz: equivalent path spellings"
+
+  description ```
+  BSD tar skips a `.` component anywhere in a stored name and collapses
+  redundant slashes when it matches a member operand; GNU tar matches none of
+  those spellings. Counting only exact names would let an archive holding one
+  of them alongside the exact name pass as unique and leave the installed
+  binary to whichever member BSD tar extracted last, so both are counted and
+  the archive is rejected on either platform.
+
+  Each spelling gets two cases: paired with the exact name (ambiguous), and
+  alone (a single match stored under a name only some tar implementations
+  match).
+  ```
+}
+
+case "tar.gz rejects a dot-prefixed spelling alongside the exact name" {
+  write <"dotted/bin/rellog"> "dot-prefixed entry\n"
+  write <"payload/bin/rellog"> "the exact entry\n"
+  write <".local/bin/rellog"> "existing binary\n"
+
+  $ sh tools/publish-tar.sh -C "$PWD/dotted" ./bin/rellog -C "$PWD/payload" bin/rellog
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0
+
+  assert {
+    exit 1
+    stderr contains "archive contains 2 entries matching bin/rellog"
+    not {
+      stderr contains "failed to extract"
+    }
+    file <".local/bin/rellog"> text_equals "existing binary\n"
+  }
+}
+
+case "tar.gz rejects an archive whose only match is dot-prefixed" {
+  write <"dotted/bin/rellog"> "dot-prefixed entry\n"
+  write <".local/bin/rellog"> "existing binary\n"
+
+  $ sh tools/publish-tar.sh -C dotted ./bin/rellog
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0
+
+  assert {
+    exit 1
+    stderr contains "archive stores bin/rellog under an equivalent path spelling"
+    not {
+      stderr contains "failed to extract"
+    }
+    file <".local/bin/rellog"> text_equals "existing binary\n"
+  }
+}
+
+case "tar.gz rejects an interior-dot spelling alongside the exact name" {
+  write <"dotted/bin/rellog"> "interior-dot entry\n"
+  write <"payload/bin/rellog"> "the exact entry\n"
+  write <".local/bin/rellog"> "existing binary\n"
+
+  $ sh tools/publish-tar.sh -C "$PWD/dotted" bin/./rellog -C "$PWD/payload" bin/rellog
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0
+
+  assert {
+    exit 1
+    stderr contains "archive contains 2 entries matching bin/rellog"
+    not {
+      stderr contains "failed to extract"
+    }
+    file <".local/bin/rellog"> text_equals "existing binary\n"
+  }
+}
+
+case "tar.gz rejects an archive whose only match has an interior dot" {
+  write <"dotted/bin/rellog"> "interior-dot entry\n"
+  write <".local/bin/rellog"> "existing binary\n"
+
+  $ sh tools/publish-tar.sh -C dotted bin/./rellog
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0
+
+  assert {
+    exit 1
+    stderr contains "archive stores bin/rellog under an equivalent path spelling"
+    not {
+      stderr contains "failed to extract"
+    }
+    file <".local/bin/rellog"> text_equals "existing binary\n"
+  }
+}
+
+case "tar.gz rejects a doubled-slash spelling alongside the exact name" {
+  write <"doubled/bin/rellog"> "doubled-slash entry\n"
+  write <"payload/bin/rellog"> "the exact entry\n"
+  write <".local/bin/rellog"> "existing binary\n"
+
+  $ sh tools/publish-tar.sh -C "$PWD/doubled" bin//rellog -C "$PWD/payload" bin/rellog
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0
+
+  assert {
+    exit 1
+    stderr contains "archive contains 2 entries matching bin/rellog"
+    not {
+      stderr contains "failed to extract"
+    }
+    file <".local/bin/rellog"> text_equals "existing binary\n"
+  }
+}
+
+case "tar.gz rejects an archive whose only match has a doubled slash" {
+  write <"doubled/bin/rellog"> "doubled-slash entry\n"
+  write <".local/bin/rellog"> "existing binary\n"
+
+  $ sh tools/publish-tar.sh -C doubled bin//rellog
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0
+
+  assert {
+    exit 1
+    stderr contains "archive stores bin/rellog under an equivalent path spelling"
+    not {
+      stderr contains "failed to extract"
+    }
+    file <".local/bin/rellog"> text_equals "existing binary\n"
+  }
+}
+
+document case {
+  title "Listing failures"
+
+  description ```
+  The archive is published with a matching checksum but is not a valid archive,
+  so listing is the first step that can fail. The install must stop there: the
+  distinct "failed to list" message, and the absence of any extraction failure,
+  are what show the listing ran before extraction rather than after it.
+  ```
+}
+
+case "tar.gz stops when the archive cannot be listed" {
+  write <".local/bin/rellog"> "existing binary\n"
+
+  $ mkdir -p served/tooppoo/rellog/releases/download/v1.0.0 tmp
+  $ printf 'not a gzip stream\n' > served/tooppoo/rellog/releases/download/v1.0.0/rellog_v1.0.0_linux_x64.tar.gz
+  $ sh tools/checksum.sh served/tooppoo/rellog/releases/download/v1.0.0 rellog_v1.0.0_linux_x64.tar.gz checksums.txt
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0
+
+  assert {
+    exit 1
+    stderr contains "failed to list tar.gz archive entries"
+    not {
+      stderr contains "failed to extract"
+    }
+    not {
+      stderr contains "archive checksum mismatch"
+    }
+    file <".local/bin/rellog"> text_equals "existing binary\n"
+  }
+
+  $ ls -A tmp
+
+  assert {
+    exit 0
+    stdout empty
+  }
+}
+
+document case {
+  title "tar.gz: extracted entry type"
+
+  description ```
+  The extracted result's type is read back from the filesystem, because that is
+  the object the install copies. A symlink is rejected as a symlink even when
+  its target is a regular file, and a FIFO stands in for every other
+  non-regular type: a device node cannot be created without privileges, and
+  neither `tar` nor `zip` stores a socket at all.
+  ```
+}
+
+case "tar.gz rejects a symlink entry as a symlink, whatever it points at" {
+  write <".local/bin/rellog"> "existing binary\n"
+
+  $ mkdir -p payload/bin
+  $ ln -s /etc/passwd payload/bin/rellog
+  $ sh tools/publish-tar.sh -C payload bin/rellog
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0
+
+  assert {
+    exit 1
+    stderr contains "archive binary entry must not be a symlink: bin/rellog"
+    # The link target is a regular file, so a lone `-f` test would have accepted
+    # it and installed /etc/passwd's content.
+    not {
+      stderr contains "is not a regular file"
+    }
+    file <".local/bin/rellog"> text_equals "existing binary\n"
+  }
+}
+
+case "tar.gz rejects a FIFO entry as a non-regular file" {
+  write <".local/bin/rellog"> "existing binary\n"
+
+  $ mkdir -p payload/bin
+  $ mkfifo payload/bin/rellog
+  $ sh tools/publish-tar.sh -C payload bin/rellog
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0
+
+  assert {
+    exit 1
+    stderr contains "archive binary entry is not a regular file: bin/rellog"
+    file <".local/bin/rellog"> text_equals "existing binary\n"
+  }
+}
+
+document case {
+  title "tar.gz: hard links"
+
+  description ```
+  Sharing an inode with another member is not itself a reason to reject. `tar`
+  stores whichever member it reaches first as an ordinary file and the rest as
+  links to it, so the outcome depends on which side the configured path lands
+  on: the stored-as-ordinary member extracts as a regular file and installs,
+  while a member stored as a link to a member the runtime does not extract
+  cannot be created and fails as an extraction failure.
+  ```
+}
+
+case "tar.gz installs a hardlinked entry that extracts as a regular file" {
+  write <"payload/bin/rellog"> ```
+    #!/bin/sh
+    echo rellog fixture
+    ```
+
+  $ ln payload/bin/rellog payload/bin/rellog-alias
+  $ sh tools/publish-tar.sh -C payload bin/rellog bin/rellog-alias
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0
+
+  assert {
+    exit 0
+    stderr empty
+    file <".local/bin/rellog"> text_equals ```
+      #!/bin/sh
+      echo rellog fixture
+      ```
+  }
+}
+
+case "tar.gz reports a hardlink entry whose target is not extracted as a failed extraction" {
+  write <"payload/bin/rellog-source"> "the shared inode\n"
+  write <".local/bin/rellog"> "existing binary\n"
+
+  $ ln payload/bin/rellog-source payload/bin/rellog
+  $ sh tools/publish-tar.sh -C payload bin/rellog-source bin/rellog
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0
+
+  assert {
+    exit 1
+    stderr contains "failed to extract bin/rellog from tar.gz archive"
+    file <".local/bin/rellog"> text_equals "existing binary\n"
+  }
+
+  $ ls -A tmp
+
+  assert {
+    exit 0
+    stdout empty
+  }
+}
+
+document case {
+  title "zip"
+
+  description ```
+  The same contract on the other archive format, against a versionless latest
+  install of the zip snapshot. `zip` collapses `./` and doubled slashes when it
+  writes an archive and Info-ZIP `unzip` matches stored names literally, so the
+  spelling cases above have no zip counterpart; a duplicate entry name, which
+  `zip` also cannot write, is produced with `zipnote`.
+  ```
+}
+
+case "zip installs when exactly one entry carries the configured path" {
+  write <"payload/bin/demo"> ```
+    #!/bin/sh
+    echo demo fixture
+    ```
+  write <"payload/bin/demo-extra"> "not the binary\n"
+
+  $ (cd payload && zip -qy ../fixture.zip bin/demo-extra bin/demo)
+  $ sh tools/publish-zip.sh fixture.zip
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer-zip
+
+  assert {
+    exit 0
+    stderr empty
+    file <"bin/demo"> text_equals ```
+      #!/bin/sh
+      echo demo fixture
+      ```
+  }
+
+  $ ls -A tmp
+
+  assert {
+    exit 0
+    stdout empty
+  }
+}
+
+case "zip rejects two entries carrying the configured path" {
+  write <"payload/bin/demo"> "first entry\n"
+  write <"payload/bin/demo-second"> "second entry\n"
+  write <"bin/demo"> "existing binary\n"
+
+  $ (cd payload && zip -qy ../fixture.zip bin/demo bin/demo-second)
+  # `zip` refuses to write the same name twice; renaming the second entry
+  # afterwards produces the duplicate an attacker-supplied archive could carry.
+  $ printf '@ bin/demo-second\n@=bin/demo\n@ (comment above this line)\n' | zipnote -w fixture.zip
+  $ sh tools/publish-zip.sh fixture.zip
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer-zip
+
+  assert {
+    exit 1
+    stderr contains "archive contains 2 entries matching bin/demo"
+    not {
+      stderr contains "failed to extract"
+    }
+    file <"bin/demo"> text_equals "existing binary\n"
+  }
+}
+
+case "zip reports a missing entry as missing, not as a failed extraction" {
+  write <"payload/README"> "no binary here\n"
+  write <"bin/demo"> "existing binary\n"
+
+  $ (cd payload && zip -qy ../fixture.zip README)
+  $ sh tools/publish-zip.sh fixture.zip
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer-zip
+
+  assert {
+    exit 1
+    stderr contains "archive entry not found: bin/demo"
+    not {
+      stderr contains "failed to extract"
+    }
+    file <"bin/demo"> text_equals "existing binary\n"
+  }
+}
+
+case "zip rejects a symlink entry as a symlink, whatever it points at" {
+  write <"bin/demo"> "existing binary\n"
+
+  $ mkdir -p payload/bin
+  $ ln -s /etc/passwd payload/bin/demo
+  # -y stores the symlink as a symlink entry; the default follows it and stores
+  # its target's content, which would erase the case under test.
+  $ (cd payload && zip -qy ../fixture.zip bin/demo)
+  $ sh tools/publish-zip.sh fixture.zip
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer-zip
+
+  assert {
+    exit 1
+    stderr contains "archive binary entry must not be a symlink: bin/demo"
+    not {
+      stderr contains "is not a regular file"
+    }
+    file <"bin/demo"> text_equals "existing binary\n"
+  }
+}
+
+case "zip stops when the archive cannot be listed" {
+  write <"bin/demo"> "existing binary\n"
+
+  $ mkdir -p served/tooppoo/installerer-demo/releases/latest/download tmp
+  $ printf 'not a zip archive\n' > served/tooppoo/installerer-demo/releases/latest/download/demo_linux_x86_64.zip
+  $ sh tools/checksum.sh served/tooppoo/installerer-demo/releases/latest/download demo_linux_x86_64.zip SHA256SUMS
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer-zip
+
+  assert {
+    exit 1
+    stderr contains "failed to list zip archive entries"
+    not {
+      stderr contains "failed to extract"
+    }
+    not {
+      stderr contains "archive checksum mismatch"
+    }
+    file <"bin/demo"> text_equals "existing binary\n"
+  }
+}
+
+document case {
+  title "Matching on a path the config layer would have rejected"
+
+  description ```
+  Config validation rejects a glob metacharacter in binary.pathInArchive, and
+  no committed snapshot happens to configure an all-digit one, so these cases
+  edit the constant in a copy of the snapshot printed by `installer-source` and
+  run the copy. That is the only way to observe the runtime's own matching on
+  such a value. Each case first proves the edit landed, so a drifted constant
+  name cannot make it pass by running the original path.
+
+  The all-digit path is the case where awk's numeric-string comparison rules
+  bite: a value passed with `-v` and a numeric-looking record compare
+  numerically unless both sides are forced to strings, which would make `100`
+  equal an entry named `1e2` and tell it apart from one named `100.0` only by
+  value.
+  ```
+}
+
+case "an all-digit configured path installs its own entry, not a numeric equal" {
+  write <"payload/100"> ```
+    #!/bin/sh
+    echo numeric fixture
+    ```
+  write <"payload/100.0"> "a different file with the same numeric value\n"
+
+  $ installer-source > original.sh
+  $ sed "s|^BINARY_PATH_IN_ARCHIVE=.*|BINARY_PATH_IN_ARCHIVE='100'|" original.sh > patched.sh
+  $ grep -c "^BINARY_PATH_IN_ARCHIVE='100'$" patched.sh
+
+  assert {
+    exit 0
+    stdout text_equals "1\n"
+  }
+
+  $ sh tools/publish-tar.sh -C payload 100 100.0
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" sh patched.sh --version v1.0.0
+
+  assert {
+    exit 0
+    stderr empty
+    file <".local/bin/rellog"> text_equals ```
+      #!/bin/sh
+      echo numeric fixture
+      ```
+  }
+}
+
+case "an all-digit configured path does not match a numerically equal entry name" {
+  write <"payload/1e2"> "not the binary\n"
+
+  $ installer-source > original.sh
+  $ sed "s|^BINARY_PATH_IN_ARCHIVE=.*|BINARY_PATH_IN_ARCHIVE='100'|" original.sh > patched.sh
+  $ grep -c "^BINARY_PATH_IN_ARCHIVE='100'$" patched.sh
+
+  assert {
+    exit 0
+    stdout text_equals "1\n"
+  }
+
+  $ sh tools/publish-tar.sh -C payload 1e2
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" sh patched.sh --version v1.0.0
+
+  assert {
+    exit 1
+    stderr contains "archive entry not found: 100"
+    not {
+      stderr contains "failed to extract"
+    }
+    not {
+      file <".local/bin/rellog"> exists
+    }
+  }
+}
+
+case "a glob metacharacter in the configured path is matched as a name, not as a pattern" {
+  write <"payload/bin/rellog"> "not reachable through a pattern\n"
+
+  $ installer-source > original.sh
+  $ sed "s|^BINARY_PATH_IN_ARCHIVE=.*|BINARY_PATH_IN_ARCHIVE='bin/[r]ellog'|" original.sh > patched.sh
+  $ grep -c "BINARY_PATH_IN_ARCHIVE='bin/.r.ellog'" patched.sh
+
+  assert {
+    exit 0
+    stdout text_equals "1\n"
+  }
+
+  $ sh tools/publish-tar.sh -C payload bin/rellog
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" sh patched.sh --version v1.0.0
+
+  assert {
+    exit 1
+    stderr contains "archive entry not found: bin/[r]ellog"
+    not {
+      file <".local/bin/rellog"> exists
+    }
+  }
+}

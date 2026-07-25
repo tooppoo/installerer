@@ -1,9 +1,0 @@
-# Bun config for runs that deliberately execute one suite instead of the whole
-# repository, such as the macOS archive-entry e2e job in ci.yml.
-#
-# The root bunfig.toml enforces a repository-wide coverage threshold, which a
-# single suite cannot meet: it loads only the modules that suite touches, so the
-# run would fail on coverage while every test passed. Coverage is measured by
-# the full `bun test` run in the Check job instead.
-[test]
-coverage = false

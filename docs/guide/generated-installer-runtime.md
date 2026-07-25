@@ -229,7 +229,7 @@ Both checks are deliberately independent of how the host's `tar` and `unzip` dif
 
 One difference is not fully levelled: an entry name containing a newline is escaped by a GNU `tar` listing and printed raw by BSD `tar` and `unzip`, which splits one entry across two records. That can only add records, so such an archive may be rejected as ambiguous or fail later during extraction; it cannot hide a second entry or install one.
 
-The [archive entry validation e2e suite](../../packages/core/test/e2e/archiveEntryValidation.e2e.test.ts) runs these cases against real `sh`, `tar`, and `unzip` on both Linux and macOS CI, so the identical contract is proven on each rather than assumed from the implementation being platform-neutral.
+The [archive entry validation scenarios](../../e2e/archiveEntryValidation.repor) run these cases against real `sh`, `tar`, and `unzip` on both Linux and macOS CI, so the identical contract is proven on each rather than assumed from the implementation being platform-neutral.
 
 ## Binary Placement
 
