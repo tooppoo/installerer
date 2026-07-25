@@ -144,13 +144,13 @@ print_requirements() {
   printf '%s\n' '- mv: Installs the binary atomically.'
   printf '%s\n' '- chmod: Makes the installed binary executable.'
   printf '%s\n' '- curl: Downloads release files from GitHub release assets.'
-  printf '%s\n' '- awk: Encodes URL path segments and looks up checksum entries.'
+  printf '%s\n' '- awk: Encodes URL path segments, looks up checksum entries, and scans the archive listing.'
   printf '%s\n' '- grep: Validates archive filenames.'
   printf '%s\n' '- od: Encodes URL path segments safely.'
   printf '%s\n' '- tr: Encodes URL path segments, canonicalizes OS names, and normalizes expected checksums to lowercase.'
   printf '%s\n' '- cut: Encodes URL path segments safely.'
   printf '%s\n' '- ls: Lists downloaded and extracted files for diagnostics.'
-  printf '%s\n' '- tar: Extracts tar.gz archives.'
+  printf '%s\n' '- tar: Lists and extracts tar.gz archives.'
   printf '%s\n' '- sha256sum or shasum: Verifies SHA-256 checksums.'
   printf '%s\n' ''
   printf '%s\n' 'Network:'
@@ -668,7 +668,80 @@ verify_sha256() {
   [ "$actual_checksum" = "$expected_checksum" ] || fail "archive checksum mismatch"
 }
 
+list_archive_entries() {
+  case "$ARCHIVE_FORMAT" in
+    tar.gz)
+      tar -tzf "$archive_path" > "$listing_path" \
+        || fail "failed to list tar.gz archive entries"
+      ;;
+    zip)
+      unzip -Z1 "$archive_path" > "$listing_path" \
+        || fail "failed to list zip archive entries"
+      ;;
+    *)
+      fail "unsupported archive format: $ARCHIVE_FORMAT"
+      ;;
+  esac
+}
+
+require_unique_archive_entry() {
+  # Two counts, because the name the runtime demands and the names an extraction
+  # would accept are not the same set. Exact counts entries stored under exactly
+  # this path; total also counts entries that differ only in path spelling
+  # (leading "./", repeated slashes). BSD tar matches "./bin/demo" for the
+  # operand "bin/demo" while GNU tar does not, so counting exact names alone
+  # would let an archive holding both spellings pass as unique and then let the
+  # extraction order pick the winner on macOS — the ambiguity this check exists
+  # to reject.
+  #
+  # The listing is redirected in rather than passed as an operand: an operand of
+  # the form identifier=value is a variable assignment to awk, not a file. It is
+  # also not piped into awk, because a pipeline reports only awk's status, so a
+  # listing command that died partway through would surface as a missing or
+  # unique entry instead of as itself.
+  #
+  # Every comparison concatenates "" first. Values awk received through -v and
+  # fields that look numeric are numeric strings, so a plain == between two of
+  # them compares numerically: without the concatenation a configured path of
+  # "100" would equal an entry named "1e2" and differ from an entry named
+  # "100.0" only numerically. The path reaches awk exclusively through -v, never
+  # through the program text, and -v's escape expansion is safe because
+  # validate_binary_path_in_archive already rejected backslashes.
+  #
+  # A GNU tar listing escapes a newline inside an entry name, while BSD tar and
+  # unzip print it raw and so split one entry across two records. That can only
+  # add records, so it may reject a unique archive or count a name that no
+  # extraction will find; it can never hide a second real entry.
+  list_archive_entries
+  archive_entry_counts=$(awk -v path="$BINARY_PATH_IN_ARCHIVE" '
+    {
+      name = $0
+      gsub(/\/\/+/, "/", name)
+      while (name ~ /^\.\//) name = substr(name, 3)
+      if (($0 "") == (path "")) {
+        exact = exact + 1
+        total = total + 1
+      } else if ((name "") == (path "")) {
+        total = total + 1
+      }
+    }
+    END { print (exact + 0) " " (total + 0) }
+  ' < "$listing_path") \
+    || fail "failed to scan the archive listing for $BINARY_PATH_IN_ARCHIVE"
+  exact_entry_matches=${archive_entry_counts% *}
+  total_entry_matches=${archive_entry_counts#* }
+  # String comparisons, not -eq: a count awk failed to produce would make an
+  # arithmetic test error out mid-condition, and every branch here has to end in
+  # either a proven-unique entry or a fail.
+  [ "$total_entry_matches" != "0" ] || fail "archive entry not found: $BINARY_PATH_IN_ARCHIVE"
+  [ "$total_entry_matches" = "1" ] \
+    || fail "archive contains $total_entry_matches entries matching $BINARY_PATH_IN_ARCHIVE: expected exactly one"
+  [ "$exact_entry_matches" = "1" ] \
+    || fail "archive stores $BINARY_PATH_IN_ARCHIVE under an equivalent path spelling, not under that exact name"
+}
+
 extract_archive() {
+  require_unique_archive_entry
   mkdir -p "$extract_dir" || fail "failed to create extract directory"
   case "$ARCHIVE_FORMAT" in
     tar.gz)
@@ -686,6 +759,9 @@ extract_archive() {
   printf '%s\n' "installerer: extracted files:"
   ls -laR "$extract_dir"
 
+  # A symlink is rejected before the regular-file test so that a link is
+  # reported as a link rather than as whatever its target happens to be, and so
+  # a link pointing at a regular file outside $extract_dir cannot pass.
   extracted_binary="$extract_dir/$BINARY_PATH_IN_ARCHIVE"
   [ ! -L "$extracted_binary" ] || fail "archive binary entry must not be a symlink: $BINARY_PATH_IN_ARCHIVE"
   [ -f "$extracted_binary" ] || fail "archive binary entry is not a regular file: $BINARY_PATH_IN_ARCHIVE"
@@ -750,6 +826,7 @@ install_latest() {
   archive_path="$tmpdir/archive"
   checksum_path="$tmpdir/checksums"
   checksum_index_path="$tmpdir/checksums_index"
+  listing_path="$tmpdir/listing"
   extract_dir="$tmpdir/extract"
   owner_path=$(url_encode_segment "$OWNER")
   repo_path=$(url_encode_segment "$REPO")
@@ -783,6 +860,7 @@ install_pin() {
   tmpdir=$(mktemp -d) || fail "failed to create temporary directory"
   archive_path="$tmpdir/archive"
   checksum_path="$tmpdir/checksums"
+  listing_path="$tmpdir/listing"
   extract_dir="$tmpdir/extract"
   archive_asset_name=$(render_archive_asset_name "$pinned_version" "$os" "$asset_arch_label")
   validate_archive_asset_name "$archive_asset_name"
