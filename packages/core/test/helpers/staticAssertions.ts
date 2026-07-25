@@ -203,7 +203,11 @@ function assertArchiveEntryValidation(script: string): void {
   // An entry that differs from the configured path only in spelling counts
   // toward the total, because BSD tar would extract it for that path while GNU
   // tar would not. Only an exact name is installed, and only when it is alone.
+  // Both the leading and the interior `.` component must be normalized: BSD tar
+  // skips such a component anywhere in a stored name, not only at the front.
   expect(script).toContain(`while (name ~ /^\\.\\//) name = substr(name, 3)`);
+  expect(script).toContain(`while (name ~ /\\/\\.\\//) gsub(/\\/\\.\\//, "/", name)`);
+  expect(script).toContain(`gsub(/\\/\\/+/, "/", name)`);
   expect(script).toContain('[ "$exact_entry_matches" = "1" ]');
   expect(script).toContain('[ "$total_entry_matches" = "1" ]');
 

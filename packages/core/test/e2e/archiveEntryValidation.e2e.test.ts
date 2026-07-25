@@ -237,18 +237,25 @@ describe.each(FORMATS)("$format numeric configured path", ({ format }) => {
 
 /**
  * `tar` is the format where one stored name can be spelled more than one way:
- * BSD `tar` extracts a member stored as `./bin/demo` for the operand
- * `bin/demo`, GNU `tar` does not. `zip` stores no such variants — Info-ZIP
- * normalizes `./` away when it writes the archive.
+ * BSD `tar` skips a `.` component anywhere in a stored name and collapses
+ * redundant slashes when it matches a member operand, so every spelling below is
+ * a member BSD `tar` would extract for `bin/demo` and GNU `tar` would not. `zip`
+ * needs no such cases for a different reason than the `zip` writer's
+ * normalization: Info-ZIP `unzip` matches stored names literally, so none of
+ * these spellings matches there even when an archive is crafted to hold one.
  */
-describe("tar.gz equivalent path spellings", () => {
-  test("rejects an archive holding both ./bin/demo and bin/demo as ambiguous", async () => {
+describe.each([
+  { spelling: "a leading ./", entry: `./${BINARY_PATH}` },
+  { spelling: "an interior /./", entry: "bin/./demo" },
+  { spelling: "a doubled slash", entry: "bin//demo" },
+])("tar.gz entry spelled with $spelling", ({ entry }) => {
+  test("rejects an archive holding both that spelling and the exact name as ambiguous", async () => {
     // Counting only exact names would call this unique and leave the installed
     // binary to whichever member BSD tar extracted last.
     serveArchive(
       "tar.gz",
       buildArchive("tar.gz", [
-        { path: `./${BINARY_PATH}`, content: "dot-prefixed entry\n" },
+        { path: entry, content: "the other spelling's entry\n" },
         { path: BINARY_PATH, content: BINARY_CONTENT },
       ]),
     );
@@ -264,13 +271,10 @@ describe("tar.gz equivalent path spellings", () => {
     expect(run.leftoverTmpEntries).toEqual([]);
   });
 
-  test("rejects an archive whose only match is stored as ./bin/demo", async () => {
+  test("rejects an archive whose only match is that spelling", async () => {
     // GNU tar would fail to extract this and BSD tar would install it, so the
     // spelling is rejected on both rather than left to the host's tar.
-    serveArchive(
-      "tar.gz",
-      buildArchive("tar.gz", [{ path: `./${BINARY_PATH}`, content: BINARY_CONTENT }]),
-    );
+    serveArchive("tar.gz", buildArchive("tar.gz", [{ path: entry, content: BINARY_CONTENT }]));
 
     const env = createInstallerRunEnv();
     const existing = placeExistingBinary(env.defaultInstallDir);

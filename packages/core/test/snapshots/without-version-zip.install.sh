@@ -625,12 +625,21 @@ list_archive_entries() {
 require_unique_archive_entry() {
   # Two counts, because the name the runtime demands and the names an extraction
   # would accept are not the same set. Exact counts entries stored under exactly
-  # this path; total also counts entries that differ only in path spelling
-  # (leading "./", repeated slashes). BSD tar matches "./bin/demo" for the
-  # operand "bin/demo" while GNU tar does not, so counting exact names alone
-  # would let an archive holding both spellings pass as unique and then let the
-  # extraction order pick the winner on macOS — the ambiguity this check exists
-  # to reject.
+  # this path; total also counts entries that only spell it differently, because
+  # BSD tar matches those for the operand "bin/demo" while GNU tar matches none
+  # of them. Counting exact names alone would let an archive holding two such
+  # spellings pass as unique and then let extraction order pick the winner on
+  # macOS — the ambiguity this check exists to reject.
+  #
+  # The normalization mirrors what libarchive's matcher does, as a rule rather
+  # than a list of examples: it skips a "." component anywhere in the name, not
+  # only a leading one, and collapses redundant slashes. It does not strip a
+  # leading "/", resolve "..", or fold case, and neither does this — all three
+  # tools already refuse to match those, and folding case would over-reject an
+  # archive holding two legitimately distinct names. A trailing "/" is left
+  # alone too: libarchive treats it as a directory marker whatever the entry's
+  # type, so such an entry extracts as a directory and is caught by the
+  # regular-file test below instead.
   #
   # The listing is redirected in rather than passed as an operand: an operand of
   # the form identifier=value is a variable assignment to awk, not a file. It is
@@ -656,6 +665,10 @@ require_unique_archive_entry() {
       name = $0
       gsub(/\/\/+/, "/", name)
       while (name ~ /^\.\//) name = substr(name, 3)
+      # Looped, not a single gsub: the "/./" in "a/././b" overlap, so one pass
+      # leaves "a/./b" behind. Each pass shortens the name, so this terminates.
+      while (name ~ /\/\.\//) gsub(/\/\.\//, "/", name)
+      sub(/\/\.$/, "", name)
       if (($0 "") == (path "")) {
         exact = exact + 1
         total = total + 1
@@ -666,6 +679,13 @@ require_unique_archive_entry() {
     END { print (exact + 0) " " (total + 0) }
   ' < "$listing_path") \
     || fail "failed to scan the archive listing for $BINARY_PATH_IN_ARCHIVE"
+  # A count string with no space at all would survive both expansions unchanged
+  # and read as "1 1" when awk printed only "1", the one malformed shape that
+  # would proceed rather than fail.
+  case "$archive_entry_counts" in
+    *' '*) ;;
+    *) fail "failed to scan the archive listing for $BINARY_PATH_IN_ARCHIVE" ;;
+  esac
   exact_entry_matches=${archive_entry_counts% *}
   total_entry_matches=${archive_entry_counts#* }
   # String comparisons, not -eq: a count awk failed to produce would make an
