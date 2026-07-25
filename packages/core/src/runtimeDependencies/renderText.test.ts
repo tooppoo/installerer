@@ -39,7 +39,7 @@ describe("renderRuntimeRequirementsText", () => {
       "Runtime premise:\n- POSIX-compatible sh: this installer is executed under a POSIX-compatible sh runtime",
     );
     expect(text).toContain("Required commands:\n- uname: Detects the host OS and architecture.");
-    expect(text).toContain("- tar: Extracts tar.gz archives.");
+    expect(text).toContain("- tar: Lists and extracts tar.gz archives.");
     expect(text).toContain("- sha256sum or shasum: Verifies SHA-256 checksums.");
     expect(text).toContain(
       "Network:\n- HTTPS access to GitHub release assets: downloads the archive and checksum file from GitHub Releases",
@@ -58,7 +58,7 @@ describe("renderRuntimeRequirementsText", () => {
         archive: { ...baseConfig.archive, format: "zip" },
       }),
     );
-    expect(text).toContain("- unzip: Extracts zip archives.");
+    expect(text).toContain("- unzip: Lists and extracts zip archives.");
     expect(text).not.toContain("tar.gz");
   });
 });

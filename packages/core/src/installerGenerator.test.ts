@@ -71,6 +71,9 @@ describe("installer generation", () => {
     expect(script).toContain(
       'unzip -q "$archive_path" "$BINARY_PATH_IN_ARCHIVE" -d "$extract_dir"',
     );
+    // Entry uniqueness is settled from the listing before extraction runs, and
+    // the extracted result's own type is checked afterwards (issue #39).
+    expect(script).toContain('  require_unique_archive_entry\n  mkdir -p "$extract_dir"');
     expect(script).toContain('[ ! -L "$extracted_binary" ]');
     expect(script).toContain('[ -f "$extracted_binary" ]');
     expect(script).toContain('install_tmp=$(mktemp -- "$INSTALL_DIR/.$BINARY_NAME.tmp.XXXXXX")');

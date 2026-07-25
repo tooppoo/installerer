@@ -21,6 +21,7 @@ export function assertGeneratedInstallerContract(
   assertRuntimeStructure(script);
   assertChecksumVerification(script);
   assertRemoteLocalSeparation(script);
+  assertArchiveEntryValidation(script);
   assertArchiveFormat(script, expectation.archiveFormat);
   assertVersionFlow(script, expectation.hasVersionPlaceholder);
 }
@@ -176,6 +177,29 @@ function assertRemoteLocalSeparation(script: string): void {
       index = line.indexOf("$archive_asset_name", index + 1);
     }
   }
+}
+
+function assertArchiveEntryValidation(script: string): void {
+  // The uniqueness verdict is reached before extraction, and from a name-only
+  // listing: a verbose listing would make the check depend on `tar`/`unzip`
+  // output columns that differ between platforms (issue #39).
+  expect(script).toContain(`extract_archive() {
+  require_unique_archive_entry
+  mkdir -p "$extract_dir"`);
+  expect(script).toContain('tar -tzf "$archive_path" > "$listing_path"');
+  expect(script).toContain('unzip -Z1 "$archive_path" > "$listing_path"');
+  expect(withoutComments(script)).not.toContain("tar -tvzf");
+
+  // Whole-record equality on the listing, never a regex, glob, or substring —
+  // the same exact-match rule checksum lookup uses.
+  expect(script).toContain(`awk -v path="$BINARY_PATH_IN_ARCHIVE" '$0 == path`);
+  expect(script).toContain(`fail "archive entry not found: $BINARY_PATH_IN_ARCHIVE"`);
+
+  // The listing is materialized instead of piped into awk, so a listing command
+  // that failed cannot be reported as a missing or unique entry.
+  expect(script).toContain('listing_path="$tmpdir/listing"');
+  expect(withoutComments(script)).not.toMatch(/tar -tzf[^\n]*\|/);
+  expect(withoutComments(script)).not.toMatch(/unzip -Z1[^\n]*\|/);
 }
 
 function assertArchiveFormat(script: string, format: ArchiveFormat): void {

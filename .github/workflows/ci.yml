@@ -44,6 +44,29 @@ jobs:
           use_oidc: true
           slug: tooppoo/installerer
 
+  # Dedicated macOS job for the archive entry contract (issue #39). The Check
+  # job proves it on GNU tar/unzip; this one proves the same suite holds on the
+  # BSD tar and Info-ZIP builds macOS ships, which match archive members and
+  # format listings differently. Only that suite runs here: the rest of the
+  # repository test run assumes GNU tooling, and macOS runner minutes are
+  # billed at a multiple of Linux.
+  archive-entry-e2e-macos:
+    name: Archive entry e2e (macOS)
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: ".bun-version"
+
+      - run: bun install --frozen-lockfile
+
+      - name: archive entry e2e
+        run: bun run test:archive-entry-e2e
+
   installer-smoke-test:
     uses: tooppoo/github-release-workflows/.github/workflows/wf-installer-smoke-test.yml@main
     with:

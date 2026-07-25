@@ -16,6 +16,7 @@ export function renderTempWorkspace(hasChecksumIndex = false): string {
   return `${renderCleanupTrap()}  tmpdir=$(mktemp -d) || fail "failed to create temporary directory"
   archive_path="$tmpdir/archive"
   checksum_path="$tmpdir/checksums"
-${hasChecksumIndex ? '  checksum_index_path="$tmpdir/checksums_index"\n' : ""}  extract_dir="$tmpdir/extract"
+${hasChecksumIndex ? '  checksum_index_path="$tmpdir/checksums_index"\n' : ""}  listing_path="$tmpdir/listing"
+  extract_dir="$tmpdir/extract"
 `;
 }

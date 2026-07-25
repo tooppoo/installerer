@@ -2,15 +2,18 @@ import { expect } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { crc32 } from "node:zlib";
 
 /**
  * Harness for generated-installer runtime e2e tests (issue #13).
@@ -57,27 +60,91 @@ export function checksumRow(archiveBytes: Uint8Array, filename: string): string 
 
 export type ArchiveEntry = {
   path: string;
-  content: string;
+  /** Regular-file content. Omit when `symlinkTo` or `fifo` selects another entry type. */
+  content?: string;
+  /** Stores the entry as a symlink to this target instead of as a regular file. */
+  symlinkTo?: string;
+  /**
+   * Hard-links the entry to an earlier entry's staged file, named by that
+   * entry's `path`. `tar` stores whichever of the two it reaches first as an
+   * ordinary file and the rest as links to it.
+   */
+  hardlinkTo?: string;
+  /** Stores the entry as a FIFO instead of as a regular file. */
+  fifo?: boolean;
 };
 
-/** Builds a tar.gz or zip fixture archive with the same CLI tools the runtime extracts with. */
+/** Creates the on-disk object that `tar`/`zip` then stores as one archive entry. */
+function stageEntry(stageDir: string, entry: ArchiveEntry, staged: Map<string, string>): void {
+  const filePath = join(stageDir, entry.path);
+  mkdirSync(join(filePath, ".."), { recursive: true });
+  staged.set(entry.path, filePath);
+
+  if (entry.symlinkTo !== undefined) {
+    symlinkSync(entry.symlinkTo, filePath);
+    return;
+  }
+
+  if (entry.hardlinkTo !== undefined) {
+    const target = staged.get(entry.hardlinkTo);
+    if (target === undefined) {
+      throw new Error(`hardlinkTo must name an earlier entry, got ${entry.hardlinkTo}`);
+    }
+    linkSync(target, filePath);
+    return;
+  }
+
+  if (entry.fifo) {
+    // No Node API creates a FIFO, and `zip` has no way to store one, so this
+    // entry type is tar.gz-only by construction.
+    const mkfifo = spawnSync("mkfifo", ["--", filePath], { encoding: "utf8" });
+    if (mkfifo.status !== 0) {
+      throw new Error(`failed to create fixture FIFO ${entry.path}: ${mkfifo.stderr}`);
+    }
+    return;
+  }
+
+  writeFileSync(filePath, entry.content ?? "");
+  chmodSync(filePath, 0o755);
+}
+
+/**
+ * Builds a tar.gz or zip fixture archive with the same CLI tools the runtime
+ * extracts with, so entry types are stored exactly as those tools store them.
+ *
+ * Each entry is staged in its own directory and handed to `tar` behind its own
+ * `-C`, which is what lets a fixture repeat one path with different content per
+ * entry (issue #39). `zip` has no equivalent — it stages every entry in one
+ * directory and collapses a repeated path — so a duplicate-entry zip comes from
+ * `buildZipWithDuplicateEntries` instead.
+ */
 export function buildArchive(format: "tar.gz" | "zip", entries: ArchiveEntry[]): Uint8Array {
   const workDir = mkdtempSync(join(tmpdir(), "installerer-e2e-archive-"));
 
   try {
-    for (const entry of entries) {
-      const filePath = join(workDir, entry.path);
-      mkdirSync(join(filePath, ".."), { recursive: true });
-      writeFileSync(filePath, entry.content);
-      chmodSync(filePath, 0o755);
-    }
-
     const archivePath = join(workDir, format === "tar.gz" ? "fixture.tar.gz" : "fixture.zip");
-    const paths = entries.map((entry) => entry.path);
-    const command =
-      format === "tar.gz"
-        ? spawnSync("tar", ["-czf", archivePath, "-C", workDir, ...paths], { encoding: "utf8" })
-        : spawnSync("zip", ["-q", archivePath, ...paths], { cwd: workDir, encoding: "utf8" });
+    const staged = new Map<string, string>();
+    let command;
+
+    if (format === "tar.gz") {
+      const operands = entries.flatMap((entry, index) => {
+        const stageDir = join(workDir, "stage", String(index));
+        stageEntry(stageDir, entry, staged);
+        return ["-C", stageDir, entry.path];
+      });
+      command = spawnSync("tar", ["-czf", archivePath, ...operands], { encoding: "utf8" });
+    } else {
+      const stageDir = join(workDir, "stage");
+      for (const entry of entries) {
+        stageEntry(stageDir, entry, staged);
+      }
+      // -y stores a symlink as a symlink entry; the default follows it and
+      // stores its target's content, which would erase the case under test.
+      command = spawnSync("zip", ["-qy", archivePath, ...entries.map((entry) => entry.path)], {
+        cwd: stageDir,
+        encoding: "utf8",
+      });
+    }
 
     if (command.status !== 0) {
       throw new Error(`failed to build ${format} fixture archive: ${command.stderr}`);
@@ -87,6 +154,81 @@ export function buildArchive(format: "tar.gz" | "zip", entries: ArchiveEntry[]):
   } finally {
     rmSync(workDir, { recursive: true, force: true });
   }
+}
+
+/**
+ * Writes a zip whose central directory lists `path` once per entry in
+ * `contents`, which no invocation of the `zip` command can produce.
+ *
+ * Entries are stored uncompressed so the archive stays a plain byte layout with
+ * no deflate stream to keep in sync: `unzip` reads the same central directory
+ * either way, and these fixtures exist to be listed and rejected, not to
+ * exercise compression.
+ */
+export function buildZipWithDuplicateEntries(path: string, contents: string[]): Uint8Array {
+  const encoder = new TextEncoder();
+  const name = encoder.encode(path);
+  const locals: Uint8Array[] = [];
+  const centrals: Uint8Array[] = [];
+  let offset = 0;
+
+  for (const content of contents) {
+    const data = encoder.encode(content);
+    const crc = crc32(data);
+
+    const local = new DataView(new ArrayBuffer(30 + name.length));
+    local.setUint32(0, 0x04034b50, true); // local file header signature
+    local.setUint16(4, 20, true); // version needed to extract
+    local.setUint16(8, 0, true); // compression method: stored
+    local.setUint32(14, crc, true);
+    local.setUint32(18, data.length, true); // compressed size
+    local.setUint32(22, data.length, true); // uncompressed size
+    local.setUint16(26, name.length, true);
+    const localBytes = new Uint8Array(local.buffer);
+    localBytes.set(name, 30);
+
+    const central = new DataView(new ArrayBuffer(46 + name.length));
+    central.setUint32(0, 0x02014b50, true); // central directory header signature
+    central.setUint16(4, 20, true); // version made by
+    central.setUint16(6, 20, true); // version needed to extract
+    central.setUint16(10, 0, true); // compression method: stored
+    central.setUint32(16, crc, true);
+    central.setUint32(20, data.length, true); // compressed size
+    central.setUint32(24, data.length, true); // uncompressed size
+    central.setUint16(28, name.length, true);
+    // External attributes hold the Unix mode in the high 16 bits. Multiplying
+    // rather than shifting keeps the value in range: `<< 16` would overflow
+    // int32 and land on a negative number.
+    central.setUint32(38, 0o100755 * 0x10000, true);
+    central.setUint32(42, offset, true); // relative offset of local header
+    const centralBytes = new Uint8Array(central.buffer);
+    centralBytes.set(name, 46);
+
+    locals.push(localBytes, data);
+    centrals.push(centralBytes);
+    offset += localBytes.length + data.length;
+  }
+
+  const centralSize = centrals.reduce((total, record) => total + record.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); // end of central directory signature
+  end.setUint16(8, contents.length, true); // entries on this disk
+  end.setUint16(10, contents.length, true); // entries total
+  end.setUint32(12, centralSize, true);
+  end.setUint32(16, offset, true); // central directory offset
+
+  return concatBytes([...locals, ...centrals, new Uint8Array(end.buffer)]);
+}
+
+function concatBytes(chunks: Uint8Array[]): Uint8Array {
+  const total = chunks.reduce((size, chunk) => size + chunk.length, 0);
+  const result = new Uint8Array(total);
+  let position = 0;
+  for (const chunk of chunks) {
+    result.set(chunk, position);
+    position += chunk.length;
+  }
+  return result;
 }
 
 export type InstallerRunOptions = {

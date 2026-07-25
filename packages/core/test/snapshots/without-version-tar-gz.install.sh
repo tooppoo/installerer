@@ -144,13 +144,13 @@ print_requirements() {
   printf '%s\n' '- mv: Installs the binary atomically.'
   printf '%s\n' '- chmod: Makes the installed binary executable.'
   printf '%s\n' '- curl: Downloads release files from GitHub release assets.'
-  printf '%s\n' '- awk: Encodes URL path segments and looks up checksum entries.'
+  printf '%s\n' '- awk: Encodes URL path segments, looks up checksum entries, and scans the archive listing.'
   printf '%s\n' '- grep: Validates archive filenames.'
   printf '%s\n' '- od: Encodes URL path segments safely.'
   printf '%s\n' '- tr: Encodes URL path segments, canonicalizes OS names, and normalizes expected checksums to lowercase.'
   printf '%s\n' '- cut: Encodes URL path segments safely.'
   printf '%s\n' '- ls: Lists downloaded and extracted files for diagnostics.'
-  printf '%s\n' '- tar: Extracts tar.gz archives.'
+  printf '%s\n' '- tar: Lists and extracts tar.gz archives.'
   printf '%s\n' '- sha256sum or shasum: Verifies SHA-256 checksums.'
   printf '%s\n' ''
   printf '%s\n' 'Network:'
@@ -608,7 +608,43 @@ verify_sha256() {
   [ "$actual_checksum" = "$expected_checksum" ] || fail "archive checksum mismatch"
 }
 
+list_archive_entries() {
+  case "$ARCHIVE_FORMAT" in
+    tar.gz)
+      tar -tzf "$archive_path" > "$listing_path" \
+        || fail "failed to list tar.gz archive entries"
+      ;;
+    zip)
+      unzip -Z1 "$archive_path" > "$listing_path" \
+        || fail "failed to list zip archive entries"
+      ;;
+    *)
+      fail "unsupported archive format: $ARCHIVE_FORMAT"
+      ;;
+  esac
+}
+
+require_unique_archive_entry() {
+  list_archive_entries
+  # The listing goes through a file rather than a pipeline into awk: a pipeline
+  # reports only awk's status, so a listing command that died partway through
+  # would be reported as a missing or unique entry instead of as itself.
+  #
+  # $0 == path is whole-record equality — never a regex, index(), or glob — so
+  # the configured path can only ever name itself. awk's -v expands escape
+  # sequences in the value, which is safe because
+  # validate_binary_path_in_archive already rejected backslashes.
+  archive_entry_count=$(awk -v path="$BINARY_PATH_IN_ARCHIVE" '$0 == path { count = count + 1 } END { print count + 0 }' "$listing_path") \
+    || fail "failed to scan the archive listing for $BINARY_PATH_IN_ARCHIVE"
+  case "$archive_entry_count" in
+    1) ;;
+    0) fail "archive entry not found: $BINARY_PATH_IN_ARCHIVE" ;;
+    *) fail "archive contains $archive_entry_count entries named $BINARY_PATH_IN_ARCHIVE: expected exactly one" ;;
+  esac
+}
+
 extract_archive() {
+  require_unique_archive_entry
   mkdir -p "$extract_dir" || fail "failed to create extract directory"
   case "$ARCHIVE_FORMAT" in
     tar.gz)
@@ -626,6 +662,9 @@ extract_archive() {
   printf '%s\n' "installerer: extracted files:"
   ls -laR "$extract_dir"
 
+  # A symlink is rejected before the regular-file test so that a link is
+  # reported as a link rather than as whatever its target happens to be, and so
+  # a link pointing at a regular file outside $extract_dir cannot pass.
   extracted_binary="$extract_dir/$BINARY_PATH_IN_ARCHIVE"
   [ ! -L "$extracted_binary" ] || fail "archive binary entry must not be a symlink: $BINARY_PATH_IN_ARCHIVE"
   [ -f "$extracted_binary" ] || fail "archive binary entry is not a regular file: $BINARY_PATH_IN_ARCHIVE"
@@ -689,6 +728,7 @@ install_latest() {
   tmpdir=$(mktemp -d) || fail "failed to create temporary directory"
   archive_path="$tmpdir/archive"
   checksum_path="$tmpdir/checksums"
+  listing_path="$tmpdir/listing"
   extract_dir="$tmpdir/extract"
   printf '%s\n' "installerer: install source latest"
   archive_asset_name=$(render_archive_asset_name "" "$os" "$asset_arch_label")
@@ -715,6 +755,7 @@ install_pin() {
   tmpdir=$(mktemp -d) || fail "failed to create temporary directory"
   archive_path="$tmpdir/archive"
   checksum_path="$tmpdir/checksums"
+  listing_path="$tmpdir/listing"
   extract_dir="$tmpdir/extract"
   archive_asset_name=$(render_archive_asset_name "$pinned_version" "$os" "$asset_arch_label")
   validate_archive_asset_name "$archive_asset_name"
