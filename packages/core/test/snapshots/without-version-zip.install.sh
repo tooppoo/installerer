@@ -150,7 +150,7 @@ print_requirements() {
   printf '%s\n' '- tr: Encodes URL path segments, canonicalizes OS names, and normalizes expected checksums to lowercase.'
   printf '%s\n' '- cut: Encodes URL path segments safely.'
   printf '%s\n' '- ls: Lists downloaded and extracted files for diagnostics.'
-  printf '%s\n' '- unzip: Lists and extracts zip archives.'
+  printf '%s\n' '- unzip: Lists and extracts zip archives; listing requires Info-ZIP unzip.'
   printf '%s\n' '- sha256sum or shasum: Verifies SHA-256 checksums.'
   printf '%s\n' ''
   printf '%s\n' 'Network:'
@@ -623,22 +623,59 @@ list_archive_entries() {
 }
 
 require_unique_archive_entry() {
-  list_archive_entries
-  # The listing goes through a file rather than a pipeline into awk: a pipeline
-  # reports only awk's status, so a listing command that died partway through
-  # would be reported as a missing or unique entry instead of as itself.
+  # Two counts, because the name the runtime demands and the names an extraction
+  # would accept are not the same set. Exact counts entries stored under exactly
+  # this path; total also counts entries that differ only in path spelling
+  # (leading "./", repeated slashes). BSD tar matches "./bin/demo" for the
+  # operand "bin/demo" while GNU tar does not, so counting exact names alone
+  # would let an archive holding both spellings pass as unique and then let the
+  # extraction order pick the winner on macOS — the ambiguity this check exists
+  # to reject.
   #
-  # $0 == path is whole-record equality — never a regex, index(), or glob — so
-  # the configured path can only ever name itself. awk's -v expands escape
-  # sequences in the value, which is safe because
+  # The listing is redirected in rather than passed as an operand: an operand of
+  # the form identifier=value is a variable assignment to awk, not a file. It is
+  # also not piped into awk, because a pipeline reports only awk's status, so a
+  # listing command that died partway through would surface as a missing or
+  # unique entry instead of as itself.
+  #
+  # Every comparison concatenates "" first. Values awk received through -v and
+  # fields that look numeric are numeric strings, so a plain == between two of
+  # them compares numerically: without the concatenation a configured path of
+  # "100" would equal an entry named "1e2" and differ from an entry named
+  # "100.0" only numerically. The path reaches awk exclusively through -v, never
+  # through the program text, and -v's escape expansion is safe because
   # validate_binary_path_in_archive already rejected backslashes.
-  archive_entry_count=$(awk -v path="$BINARY_PATH_IN_ARCHIVE" '$0 == path { count = count + 1 } END { print count + 0 }' "$listing_path") \
+  #
+  # A GNU tar listing escapes a newline inside an entry name, while BSD tar and
+  # unzip print it raw and so split one entry across two records. That can only
+  # add records, so it may reject a unique archive or count a name that no
+  # extraction will find; it can never hide a second real entry.
+  list_archive_entries
+  archive_entry_counts=$(awk -v path="$BINARY_PATH_IN_ARCHIVE" '
+    {
+      name = $0
+      gsub(/\/\/+/, "/", name)
+      while (name ~ /^\.\//) name = substr(name, 3)
+      if (($0 "") == (path "")) {
+        exact = exact + 1
+        total = total + 1
+      } else if ((name "") == (path "")) {
+        total = total + 1
+      }
+    }
+    END { print (exact + 0) " " (total + 0) }
+  ' < "$listing_path") \
     || fail "failed to scan the archive listing for $BINARY_PATH_IN_ARCHIVE"
-  case "$archive_entry_count" in
-    1) ;;
-    0) fail "archive entry not found: $BINARY_PATH_IN_ARCHIVE" ;;
-    *) fail "archive contains $archive_entry_count entries named $BINARY_PATH_IN_ARCHIVE: expected exactly one" ;;
-  esac
+  exact_entry_matches=${archive_entry_counts% *}
+  total_entry_matches=${archive_entry_counts#* }
+  # String comparisons, not -eq: a count awk failed to produce would make an
+  # arithmetic test error out mid-condition, and every branch here has to end in
+  # either a proven-unique entry or a fail.
+  [ "$total_entry_matches" != "0" ] || fail "archive entry not found: $BINARY_PATH_IN_ARCHIVE"
+  [ "$total_entry_matches" = "1" ] \
+    || fail "archive contains $total_entry_matches entries matching $BINARY_PATH_IN_ARCHIVE: expected exactly one"
+  [ "$exact_entry_matches" = "1" ] \
+    || fail "archive stores $BINARY_PATH_IN_ARCHIVE under an equivalent path spelling, not under that exact name"
 }
 
 extract_archive() {

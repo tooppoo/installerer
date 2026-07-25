@@ -58,7 +58,9 @@ describe("renderRuntimeRequirementsText", () => {
         archive: { ...baseConfig.archive, format: "zip" },
       }),
     );
-    expect(text).toContain("- unzip: Lists and extracts zip archives.");
+    expect(text).toContain(
+      "- unzip: Lists and extracts zip archives; listing requires Info-ZIP unzip.",
+    );
     expect(text).not.toContain("tar.gz");
   });
 });

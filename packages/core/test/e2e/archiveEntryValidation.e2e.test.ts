@@ -141,7 +141,7 @@ describe.each(FORMATS)("$format archive entry uniqueness", ({ format }) => {
     const run = await env.run(testScript(format), { args: PIN_ARGS });
 
     expect(run.status).toBe(1);
-    expect(run.stderr).toContain(`archive contains 2 entries named ${BINARY_PATH}`);
+    expect(run.stderr).toContain(`archive contains 2 entries matching ${BINARY_PATH}`);
     // The ambiguity is its own error class, reported before any extraction.
     expect(run.stderr).not.toContain("failed to extract");
     expect(run.stderr).not.toContain("archive entry not found");
@@ -176,6 +176,110 @@ describe.each(FORMATS)("$format archive entry uniqueness", ({ format }) => {
     expect(run.status).toBe(1);
     expect(run.stderr).toContain(`archive entry not found: ${BINARY_PATH}`);
     expect(existsSync(join(env.defaultInstallDir, "demo"))).toBe(false);
+    expect(run.leftoverTmpEntries).toEqual([]);
+  });
+});
+
+/**
+ * A configured path made of digits is a valid config, and it is the case where
+ * awk's numeric-string comparison rules bite: values passed with `-v` and fields
+ * that look numeric are compared numerically unless both sides are forced to
+ * strings, so `100` would equal an entry named `1e2` and be told apart from one
+ * named `100.0` only by value.
+ */
+describe.each(FORMATS)("$format numeric configured path", ({ format }) => {
+  const NUMERIC_PATH = "100";
+
+  function numericConfig() {
+    return { ...config(format), binary: { name: "demo", pathInArchive: NUMERIC_PATH } };
+  }
+
+  function numericScript(): string {
+    const result = validateInstallerConfig(numericConfig());
+    if (!result.ok) {
+      throw new Error(
+        `numeric pathInArchive must be a valid config: ${JSON.stringify(result.errors)}`,
+      );
+    }
+
+    return rewriteBaseUrlForTest(generateInstaller(result.config), server.baseUrl);
+  }
+
+  test("installs the entry named 100 alongside an entry named 100.0", async () => {
+    serveArchive(
+      format,
+      buildArchive(format, [
+        { path: NUMERIC_PATH, content: BINARY_CONTENT },
+        { path: "100.0", content: "a different file with the same numeric value\n" },
+      ]),
+    );
+
+    const env = createInstallerRunEnv();
+    const run = await env.run(numericScript(), { args: PIN_ARGS });
+
+    expect(run.stderr).toBe("");
+    expect(run.status).toBe(0);
+    expect(readFileSync(join(env.defaultInstallDir, "demo"), "utf8")).toBe(BINARY_CONTENT);
+  });
+
+  test("reports an entry named 1e2 as no entry named 100", async () => {
+    serveArchive(format, buildArchive(format, [{ path: "1e2", content: BINARY_CONTENT }]));
+
+    const env = createInstallerRunEnv();
+    const run = await env.run(numericScript(), { args: PIN_ARGS });
+
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain(`archive entry not found: ${NUMERIC_PATH}`);
+    expect(run.stderr).not.toContain("failed to extract");
+    expect(existsSync(join(env.defaultInstallDir, "demo"))).toBe(false);
+  });
+});
+
+/**
+ * `tar` is the format where one stored name can be spelled more than one way:
+ * BSD `tar` extracts a member stored as `./bin/demo` for the operand
+ * `bin/demo`, GNU `tar` does not. `zip` stores no such variants — Info-ZIP
+ * normalizes `./` away when it writes the archive.
+ */
+describe("tar.gz equivalent path spellings", () => {
+  test("rejects an archive holding both ./bin/demo and bin/demo as ambiguous", async () => {
+    // Counting only exact names would call this unique and leave the installed
+    // binary to whichever member BSD tar extracted last.
+    serveArchive(
+      "tar.gz",
+      buildArchive("tar.gz", [
+        { path: `./${BINARY_PATH}`, content: "dot-prefixed entry\n" },
+        { path: BINARY_PATH, content: BINARY_CONTENT },
+      ]),
+    );
+
+    const env = createInstallerRunEnv();
+    const existing = placeExistingBinary(env.defaultInstallDir);
+    const run = await env.run(testScript("tar.gz"), { args: PIN_ARGS });
+
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain(`archive contains 2 entries matching ${BINARY_PATH}`);
+    expect(run.stderr).not.toContain("failed to extract");
+    expect(readFileSync(existing, "utf8")).toBe("existing binary\n");
+    expect(run.leftoverTmpEntries).toEqual([]);
+  });
+
+  test("rejects an archive whose only match is stored as ./bin/demo", async () => {
+    // GNU tar would fail to extract this and BSD tar would install it, so the
+    // spelling is rejected on both rather than left to the host's tar.
+    serveArchive(
+      "tar.gz",
+      buildArchive("tar.gz", [{ path: `./${BINARY_PATH}`, content: BINARY_CONTENT }]),
+    );
+
+    const env = createInstallerRunEnv();
+    const existing = placeExistingBinary(env.defaultInstallDir);
+    const run = await env.run(testScript("tar.gz"), { args: PIN_ARGS });
+
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain(`archive stores ${BINARY_PATH} under an equivalent path spelling`);
+    expect(run.stderr).not.toContain("failed to extract");
+    expect(readFileSync(existing, "utf8")).toBe("existing binary\n");
     expect(run.leftoverTmpEntries).toEqual([]);
   });
 });

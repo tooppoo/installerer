@@ -111,7 +111,10 @@ export const ARCHIVE_FORMAT_DEPENDENCIES: Record<ArchiveFormat, RuntimeDependenc
   zip: {
     id: "unzip",
     label: "unzip",
-    reason: "Lists and extracts zip archives.",
+    // The listing uses zipinfo mode (`unzip -Z1`), which Info-ZIP provides and
+    // reduced implementations such as BusyBox's applet do not, so the required
+    // implementation is named rather than left to `command -v unzip`.
+    reason: "Lists and extracts zip archives; listing requires Info-ZIP unzip.",
     check: { type: "command", command: ARCHIVE_FORMAT_COMMAND_NAMES.zip },
   },
 };

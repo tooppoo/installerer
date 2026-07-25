@@ -129,7 +129,7 @@
     {
       "id": "unzip",
       "label": "unzip",
-      "reason": "Lists and extracts zip archives.",
+      "reason": "Lists and extracts zip archives; listing requires Info-ZIP unzip.",
       "check": {
         "type": "command",
         "command": "unzip"

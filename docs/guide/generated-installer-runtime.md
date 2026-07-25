@@ -178,17 +178,16 @@ The runtime extracts only the configured binary entry.
 
 ### Entry Uniqueness
 
-Before anything is extracted, the runtime reads a name-only listing of the archive and counts the entries whose name equals `binary.pathInArchive`. The install continues only when the count is exactly one:
+Before anything is extracted, the runtime reads a name-only listing of the archive (`tar -tzf`, or `unzip -Z1` zipinfo mode) and counts two things: the entries stored under exactly `binary.pathInArchive`, and the entries an extraction would accept for that path, which also covers names differing only in path spelling (a leading `./`, repeated slashes). The install continues only when there is exactly one matching entry and it is stored under the exact path:
 
 - A listing that cannot be produced stops the install with `failed to list <format> archive entries`. A corrupt or unreadable archive is never extracted on the assumption that its entries are fine.
-- Zero matching entries stops the install with `archive entry not found: <path>`. Reporting this from the listing keeps a missing entry distinct from an extraction that failed for any other reason.
-- Two or more matching entries stops the install with `archive contains <count> entries named <path>`. Which entry an extraction yields depends on entry order and on the extracting tool, so the ambiguity is rejected rather than resolved by whichever entry happens to be written last. `unzip` does not even resolve it silently: it stops to ask whether to replace the first extraction, reading the answer from the installer's own standard input.
+- No matching entry stops the install with `archive entry not found: <path>`. Reporting this from the listing keeps a missing entry distinct from an extraction that failed for any other reason.
+- Two or more matching entries stops the install with `archive contains <count> entries matching <path>`. Which entry an extraction yields depends on entry order and on the extracting tool, so the ambiguity is rejected rather than resolved by whichever entry happens to be written last. `unzip` does not even resolve it silently: it stops to ask whether to replace the first extraction, reading the answer from the installer's own standard input.
+- A single match that is not stored under the exact path stops the install with `archive stores <path> under an equivalent path spelling`. BSD `tar` extracts a member stored as `./bin/demo` for the operand `bin/demo` while GNU `tar` does not, so counting both spellings is what keeps one archive from installing on one platform and failing on the other.
 
-The count compares whole names, so a name that merely extends, ends with, or nests under the configured path is not a match, and neither is a glob or regular expression that would match it. Entries that do not carry the configured path are not inspected at all — an archive may hold any number of other entries of any type.
+The count compares whole names, so a name that merely extends, ends with, or nests under the configured path is not a match, and neither is a glob or regular expression that would match it. Comparison is textual even when the path and the entry names are all digits, which a bare `awk` equality would compare numerically. Entries that do not match the configured path are not inspected at all — an archive may hold any number of other entries of any type.
 
-The listing is written to `$tmpdir/listing` and scanned from there rather than being piped into the scan, for the same reason [checksum verification](#checksum-verification) avoids a pipeline: a pipeline reports only the last command's exit status, so a listing command that died partway through would be reported as a missing or unique entry instead of as itself.
-
-A `tar` archive that stores its entries with a `./` prefix (as `tar -czf archive.tar.gz .` does) therefore has no entry named `bin/demo`, and the install stops as if the entry were absent. Requiring the exact stored name is what makes the two `tar` families agree here: GNU `tar` does not match `bin/demo` against a stored `./bin/demo`, while BSD `tar` does.
+The listing is written to `$tmpdir/listing` and read from there rather than piped into the scan, for the same reason [checksum verification](#checksum-verification) avoids a pipeline: a pipeline reports only the last command's exit status, so a listing command that died partway through would be reported as a missing or unique entry instead of as itself.
 
 ### Extraction
 
@@ -223,8 +222,10 @@ A hard link is not rejected as a type. `tar` stores the first member of a hard-l
 
 Both checks are deliberately independent of how the host's `tar` and `unzip` differ:
 
-- Uniqueness is decided from a name-only listing and whole-name equality, not from listing columns or per-tool member matching.
+- Uniqueness is decided from a name-only listing and whole-name equality, not from listing columns. Where the tools' own member matching differs, the wider set is counted, so the stricter verdict applies everywhere.
 - Entry type is decided from the extracted object, not from mode or type fields the two tool families format differently.
+
+One difference is not fully levelled: an entry name containing a newline is escaped by a GNU `tar` listing and printed raw by BSD `tar` and `unzip`, which splits one entry across two records. That can only add records, so such an archive may be rejected as ambiguous or fail later during extraction; it cannot hide a second entry or install one.
 
 The [archive entry validation e2e suite](../../packages/core/test/e2e/archiveEntryValidation.e2e.test.ts) runs these cases against real `sh`, `tar`, and `unzip` on both Linux and macOS CI, so the identical contract is proven on each rather than assumed from the implementation being platform-neutral.
 

@@ -191,9 +191,21 @@ function assertArchiveEntryValidation(script: string): void {
   expect(withoutComments(script)).not.toContain("tar -tvzf");
 
   // Whole-record equality on the listing, never a regex, glob, or substring —
-  // the same exact-match rule checksum lookup uses.
-  expect(script).toContain(`awk -v path="$BINARY_PATH_IN_ARCHIVE" '$0 == path`);
+  // the same exact-match rule checksum lookup uses. Both sides are concatenated
+  // with "" so awk compares strings: a bare == between two numeric strings
+  // compares numerically, which would make a numeric path match another
+  // spelling of the same number.
+  expect(script).toContain(`awk -v path="$BINARY_PATH_IN_ARCHIVE" '`);
+  expect(script).toContain(`if (($0 "") == (path ""))`);
+  expect(withoutComments(script)).not.toMatch(/^\s*(if \()?\$0 == path/m);
   expect(script).toContain(`fail "archive entry not found: $BINARY_PATH_IN_ARCHIVE"`);
+
+  // An entry that differs from the configured path only in spelling counts
+  // toward the total, because BSD tar would extract it for that path while GNU
+  // tar would not. Only an exact name is installed, and only when it is alone.
+  expect(script).toContain(`while (name ~ /^\\.\\//) name = substr(name, 3)`);
+  expect(script).toContain('[ "$exact_entry_matches" = "1" ]');
+  expect(script).toContain('[ "$total_entry_matches" = "1" ]');
 
   // The listing is materialized instead of piped into awk, so a listing command
   // that failed cannot be reported as a missing or unique entry.
