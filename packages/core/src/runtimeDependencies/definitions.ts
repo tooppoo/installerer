@@ -59,7 +59,7 @@ export const BASE_COMMAND_DEPENDENCIES: RuntimeDependencyDefinition[] = [
   {
     id: "awk",
     label: "awk",
-    reason: "Encodes URL path segments and looks up checksum entries.",
+    reason: "Encodes URL path segments, looks up checksum entries, and scans the archive listing.",
     check: { type: "command", command: "awk" },
   },
   {
@@ -105,13 +105,16 @@ export const ARCHIVE_FORMAT_DEPENDENCIES: Record<ArchiveFormat, RuntimeDependenc
   "tar.gz": {
     id: "tar",
     label: "tar",
-    reason: "Extracts tar.gz archives.",
+    reason: "Lists and extracts tar.gz archives.",
     check: { type: "command", command: ARCHIVE_FORMAT_COMMAND_NAMES["tar.gz"] },
   },
   zip: {
     id: "unzip",
     label: "unzip",
-    reason: "Extracts zip archives.",
+    // The listing uses zipinfo mode (`unzip -Z1`), which Info-ZIP provides and
+    // reduced implementations such as BusyBox's applet do not, so the required
+    // implementation is named rather than left to `command -v unzip`.
+    reason: "Lists and extracts zip archives; listing requires Info-ZIP unzip.",
     check: { type: "command", command: ARCHIVE_FORMAT_COMMAND_NAMES.zip },
   },
 };

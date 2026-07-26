@@ -449,7 +449,10 @@ describe("failure handling", () => {
     const run = await env.run(testScript(WITH_VERSION_CONFIG), { args: pinArgs });
 
     expect(run.status).toBe(1);
-    expect(run.stderr).toContain("failed to extract bin/demo");
+    // The archive listing is what decides this, so the entry is reported as
+    // absent rather than as an extraction that failed (issue #39). Entry
+    // uniqueness and type are covered in archiveEntryValidation.e2e.test.ts.
+    expect(run.stderr).toContain("archive entry not found: bin/demo");
     expect(existsSync(join(env.defaultInstallDir, "demo"))).toBe(false);
     expect(run.leftoverTmpEntries).toEqual([]);
   });

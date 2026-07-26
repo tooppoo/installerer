@@ -1,0 +1,10 @@
+#!/bin/sh
+# Prints the snapshot the `installer` command runs, instead of running it.
+#
+# Config validation rejects a glob metacharacter or any other unsafe value in
+# binary.pathInArchive, so no committed snapshot carries one. A case that needs
+# to observe the runtime's own matching on such a value edits this output and
+# runs the copy, which is the only way to reach that guard from a fixed
+# snapshot.
+set -u
+exec cat -- "$(dirname -- "$0")/../../packages/core/test/snapshots/with-version-tar-gz.install.sh"

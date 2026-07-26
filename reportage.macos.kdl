@@ -1,0 +1,34 @@
+// Runs the archive entry suite alone, for the macOS CI job (issue #39).
+//
+// The default reportage.kdl selects every e2e/**/*.repor, and the rest of that
+// set assumes GNU coreutils (`stat -c`, `sha256sum`). archiveEntryValidation
+// deliberately avoids those so it can prove the same contract on the BSD tar
+// and Info-ZIP unzip macOS ships; this config exists so that one file can be
+// selected without also running the Linux-only ones.
+reportage {
+  config {
+    version 1
+  }
+
+  commands {
+    command "installer" {
+      exec "e2e/shims/installer"
+    }
+    command "installer-zip" {
+      exec "e2e/shims/installer-zip"
+    }
+    command "installer-source" {
+      exec "e2e/shims/installer-source"
+    }
+    command "curl" {
+      exec "e2e/shims/curl"
+    }
+    command "uname" {
+      exec "e2e/shims/uname"
+    }
+  }
+
+  tests {
+    path "e2e/archiveEntryValidation.repor"
+  }
+}

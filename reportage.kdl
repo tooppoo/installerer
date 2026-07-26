@@ -7,6 +7,12 @@ reportage {
     command "installer" {
       exec "e2e/shims/installer"
     }
+    command "installer-zip" {
+      exec "e2e/shims/installer-zip"
+    }
+    command "installer-source" {
+      exec "e2e/shims/installer-source"
+    }
     command "curl" {
       exec "e2e/shims/curl"
     }

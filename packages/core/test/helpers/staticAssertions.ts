@@ -21,6 +21,7 @@ export function assertGeneratedInstallerContract(
   assertRuntimeStructure(script);
   assertChecksumVerification(script);
   assertRemoteLocalSeparation(script);
+  assertArchiveEntryValidation(script);
   assertArchiveFormat(script, expectation.archiveFormat);
   assertVersionFlow(script, expectation.hasVersionPlaceholder);
 }
@@ -176,6 +177,49 @@ function assertRemoteLocalSeparation(script: string): void {
       index = line.indexOf("$archive_asset_name", index + 1);
     }
   }
+}
+
+function assertArchiveEntryValidation(script: string): void {
+  // The uniqueness verdict is reached before extraction, and from a name-only
+  // listing: a verbose listing would make the check depend on `tar`/`unzip`
+  // output columns that differ between platforms (issue #39).
+  expect(script).toContain(`extract_archive() {
+  require_unique_archive_entry
+  mkdir -p "$extract_dir"`);
+  expect(script).toContain('tar -tzf "$archive_path" > "$listing_path"');
+  expect(script).toContain('unzip -Z1 "$archive_path" > "$listing_path"');
+  expect(withoutComments(script)).not.toContain("tar -tvzf");
+
+  // Whole-record equality on the listing, never a regex, glob, or substring —
+  // the same exact-match rule checksum lookup uses. Both sides are concatenated
+  // with "" so awk compares strings: a bare == between two numeric strings
+  // compares numerically, which would make a numeric path match another
+  // spelling of the same number.
+  expect(script).toContain(`awk -v path="$BINARY_PATH_IN_ARCHIVE" '`);
+  expect(script).toContain(`if (($0 "") == (path ""))`);
+  expect(withoutComments(script)).not.toMatch(/^\s*(if \()?\$0 == path/m);
+  expect(script).toContain(`fail "archive entry not found: $BINARY_PATH_IN_ARCHIVE"`);
+
+  // An entry that differs from the configured path only in spelling counts
+  // toward the total, because BSD tar would extract it for that path while GNU
+  // tar would not. Only an exact name is installed, and only when it is alone.
+  // Both the leading and the interior `.` component must be normalized: BSD tar
+  // skips such a component anywhere in a stored name, not only at the front.
+  expect(script).toContain(`while (name ~ /^\\.\\//) name = substr(name, 3)`);
+  expect(script).toContain(`while (name ~ /\\/\\.\\//) gsub(/\\/\\.\\//, "/", name)`);
+  expect(script).toContain(`gsub(/\\/\\/+/, "/", name)`);
+  // A trailing "/." is the one spelling no e2e fixture can carry — a staged
+  // file cannot be named "bin/demo/." on any filesystem — so this assertion is
+  // the only thing standing between deleting the line and a silent regression.
+  expect(script).toContain(`sub(/\\/\\.$/, "", name)`);
+  expect(script).toContain('[ "$exact_entry_matches" = "1" ]');
+  expect(script).toContain('[ "$total_entry_matches" = "1" ]');
+
+  // The listing is materialized instead of piped into awk, so a listing command
+  // that failed cannot be reported as a missing or unique entry.
+  expect(script).toContain('listing_path="$tmpdir/listing"');
+  expect(withoutComments(script)).not.toMatch(/tar -tzf[^\n]*\|/);
+  expect(withoutComments(script)).not.toMatch(/unzip -Z1[^\n]*\|/);
 }
 
 function assertArchiveFormat(script: string, format: ArchiveFormat): void {

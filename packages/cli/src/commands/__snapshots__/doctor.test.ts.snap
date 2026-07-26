@@ -32,13 +32,13 @@ Required commands:
 - mv: Installs the binary atomically.
 - chmod: Makes the installed binary executable.
 - curl: Downloads release files from GitHub release assets.
-- awk: Encodes URL path segments and looks up checksum entries.
+- awk: Encodes URL path segments, looks up checksum entries, and scans the archive listing.
 - grep: Validates archive filenames.
 - od: Encodes URL path segments safely.
 - tr: Encodes URL path segments, canonicalizes OS names, and normalizes expected checksums to lowercase.
 - cut: Encodes URL path segments safely.
 - ls: Lists downloaded and extracted files for diagnostics.
-- tar: Extracts tar.gz archives.
+- tar: Lists and extracts tar.gz archives.
 - sha256sum or shasum: Verifies SHA-256 checksums.
 
 Network:

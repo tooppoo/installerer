@@ -176,6 +176,23 @@ Every checksum failure is a hard error, and each cause is reported as itself rat
 
 The runtime extracts only the configured binary entry.
 
+### Entry Uniqueness
+
+Before anything is extracted, the runtime reads a name-only listing of the archive (`tar -tzf`, or `unzip -Z1` zipinfo mode) and counts two things: the entries stored under exactly `binary.pathInArchive`, and the entries an extraction would accept for that path, which also covers names that only spell it differently. The install continues only when there is exactly one matching entry and it is stored under the exact path:
+
+- A listing that cannot be produced stops the install with `failed to list <format> archive entries`. A corrupt or unreadable archive is never extracted on the assumption that its entries are fine.
+- No matching entry stops the install with `archive entry not found: <path>`. Reporting this from the listing keeps a missing entry distinct from an extraction that failed for any other reason.
+- Two or more matching entries stops the install with `archive contains <count> entries matching <path>`. Which entry an extraction yields depends on entry order and on the extracting tool, so the ambiguity is rejected rather than resolved by whichever entry happens to be written last. `unzip` does not even resolve it silently: it stops to ask whether to replace the first extraction, reading the answer from the installer's own standard input.
+- A single match that is not stored under the exact path stops the install with `archive stores <path> under an equivalent path spelling`. BSD `tar` extracts a member stored as `bin/./demo` for the operand `bin/demo` while GNU `tar` does not, so counting both spellings is what keeps one archive from installing on one platform and failing on the other.
+
+Which names count as the same path follows the rule BSD `tar` implements: a `.` component anywhere in the stored name is skipped, and redundant slashes are collapsed. So `./bin/demo`, `bin/./demo`, and `bin//demo` all count toward the total for `bin/demo`, and an archive holding any of them alongside the exact name is ambiguous. A leading `/`, a `..` component, and a differently-cased name are deliberately not treated as the same path: no `tar` or `unzip` matches those for the configured path, and folding case would reject an archive holding two legitimately distinct names.
+
+Beyond that rule the count compares whole names, so a name that merely extends, ends with, or nests under the configured path is not a match, and neither is a glob or regular expression that would match it. Comparison is textual even when the path and the entry names are all digits, which a bare `awk` equality would compare numerically. Entries that do not match the configured path are not inspected at all — an archive may hold any number of other entries of any type.
+
+The listing is written to `$tmpdir/listing` and read from there rather than piped into the scan, for the same reason [checksum verification](#checksum-verification) avoids a pipeline: a pipeline reports only the last command's exit status, so a listing command that died partway through would be reported as a missing or unique entry instead of as itself.
+
+### Extraction
+
 For `tar.gz`:
 
 ```sh
@@ -190,14 +207,29 @@ unzip -q "$archive_path" "$BINARY_PATH_IN_ARCHIVE" -d "$extract_dir"
 
 The whole-value leading-hyphen rule keeps the extracted path from being read as a `tar`/`unzip` option. The `zip` command passes the member name without a `--` separator, so a value such as `-x` or `-d` would otherwise be parsed as an option rather than an archive member, breaking the extract-only-the-configured-entry policy. A hyphen inside a later segment, such as `bin/-binary`, is allowed because the argument as a whole still does not begin with `-`.
 
-If the entry is missing, extraction fails with a clear error. The MVP does not inspect every other archive entry.
+### Entry Type
 
-After extraction, the runtime rejects the install target if it is a symlink before checking whether it is a regular file:
+The extracted result's type is read back from the filesystem, not from the archive listing, because the extracted object is what the install copies:
 
 ```sh
 [ ! -L "$extracted_binary" ]
 [ -f "$extracted_binary" ]
 ```
+
+The symlink test comes first so a link is reported as a link rather than as whatever it points at. A link to a regular file would otherwise pass the second test and install that file's content from outside the extraction directory. Every other non-regular type — FIFO, socket, device node — fails the regular-file test and is rejected as `archive binary entry is not a regular file`.
+
+A hard link is not rejected as a type. `tar` stores the first member of a hard-linked set as an ordinary file and the rest as links to it, so extracting the stored-as-ordinary member produces a regular file and the install proceeds. Extracting a member stored as a link to a member the runtime did not extract fails as an extraction failure, because `tar` cannot create the link without its target.
+
+### Platform Parity
+
+Both checks are deliberately independent of how the host's `tar` and `unzip` differ:
+
+- Uniqueness is decided from a name-only listing and whole-name equality, not from listing columns. Where the tools' own member matching differs, the wider set is counted, so the stricter verdict applies everywhere.
+- Entry type is decided from the extracted object, not from mode or type fields the two tool families format differently.
+
+One difference is not fully levelled: an entry name containing a newline is escaped by a GNU `tar` listing and printed raw by BSD `tar` and `unzip`, which splits one entry across two records. That can only add records, so such an archive may be rejected as ambiguous or fail later during extraction; it cannot hide a second entry or install one.
+
+The [archive entry validation scenarios](../../e2e/archiveEntryValidation.repor) run these cases against real `sh`, `tar`, and `unzip` on both Linux and macOS CI, so the identical contract is proven on each rather than assumed from the implementation being platform-neutral.
 
 ## Binary Placement
 
