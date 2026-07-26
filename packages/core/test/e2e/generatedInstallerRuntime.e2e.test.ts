@@ -119,6 +119,11 @@ function expectRequests(expected: string[]): void {
   }
 }
 
+/** stderr of one `fail` call: the prefixed headline plus one space-indented line per diagnostic detail. */
+function failure(headline: string, ...details: string[]): string {
+  return [`installerer: ${headline}`, ...details.map((detail) => ` ${detail}`), ""].join("\n");
+}
+
 function expectInstalledBinary(installDir: string, name: string, content: string): void {
   const installedPath = join(installDir, name);
   expect(existsSync(installedPath)).toBe(true);
@@ -405,7 +410,10 @@ describe("failure handling", () => {
     const run = await env.run(testScript(WITH_VERSION_CONFIG), { args: pinArgs });
 
     expect(run.status).toBe(1);
-    expect(run.stderr).toContain("archive checksum mismatch");
+    // Exact stderr, not a substring: this is a single-argument `fail` call, so it
+    // pins that a failure with no diagnostic details still prints the headline
+    // alone, with no stray indented line below it.
+    expect(run.stderr).toBe(failure("archive checksum mismatch"));
     expect(run.stderr).not.toContain("failed to extract");
     expect(readFileSync(existing, "utf8")).toBe("existing binary\n");
     expect(run.leftoverTmpEntries).toEqual([]);
@@ -661,37 +669,63 @@ describe("generated runtime binary-path leading-hyphen guard", () => {
 });
 
 describe("unsupported target simulation via uname shim", () => {
-  test("unsupported OS fails before any network access", async () => {
+  // WITHOUT_VERSION_CONFIG publishes linux/x86_64 only, so every diagnostic here
+  // reports a configured target list narrower than what the runtime recognizes.
+  test("unsupported OS reports the raw uname, the recognized OS list, and the configured targets before any network access", async () => {
     const env = createInstallerRunEnv();
     const run = await env.run(testScript(WITHOUT_VERSION_CONFIG), { unameOs: "SunOS" });
 
     expect(run.status).toBe(1);
-    expect(run.stderr).toContain("unsupported OS: sunos");
+    expect(run.stderr).toBe(
+      failure(
+        "unsupported OS: sunos",
+        "detected uname: SunOS x86_64",
+        "recognized operating systems: linux, darwin",
+        "configured targets: linux/x86_64",
+      ),
+    );
     expectRequests([]);
   });
 
-  test("unsupported architecture fails before any network access", async () => {
+  test("unsupported architecture reports the raw uname, the accepted values, and the configured targets before any network access", async () => {
     const env = createInstallerRunEnv();
     const run = await env.run(testScript(WITHOUT_VERSION_CONFIG), { unameArch: "mips" });
 
     expect(run.status).toBe(1);
-    expect(run.stderr).toContain("unsupported architecture: mips");
+    expect(run.stderr).toBe(
+      failure(
+        "unsupported architecture: mips",
+        "detected uname: Linux mips",
+        "recognized architectures: x86_64, aarch64",
+        "recognized uname -m values: x86_64, aarch64, arm64",
+        "configured targets: linux/x86_64",
+      ),
+    );
     expectRequests([]);
   });
 
   test("amd64 is not accepted as a raw uname -m value", async () => {
     // The initial runtime canonicalization mapping only recognizes the real
     // `uname -m` outputs x86_64/aarch64/arm64. `amd64` is an asset-label
-    // spelling, not a runtime architecture, and must not be special-cased.
+    // spelling, not a runtime architecture, and must not be special-cased —
+    // so it is rejected, and the diagnostic names the values that would work.
     const env = createInstallerRunEnv();
     const run = await env.run(testScript(WITHOUT_VERSION_CONFIG), { unameArch: "amd64" });
 
     expect(run.status).toBe(1);
-    expect(run.stderr).toContain("unsupported architecture: amd64");
+    expect(run.stderr).toBe(
+      failure(
+        "unsupported architecture: amd64",
+        "detected uname: Linux amd64",
+        "recognized architectures: x86_64, aarch64",
+        "recognized uname -m values: x86_64, aarch64, arm64",
+        "configured targets: linux/x86_64",
+      ),
+    );
     expectRequests([]);
   });
 
-  test("recognized but unconfigured target fails before any network access", async () => {
+  test("recognized but unconfigured target reports the configured targets before any network access", async () => {
     const env = createInstallerRunEnv();
     const run = await env.run(testScript(WITH_VERSION_CONFIG), {
       unameOs: "Darwin",
@@ -701,7 +735,33 @@ describe("unsupported target simulation via uname shim", () => {
     // "darwin/aarch64" (not "darwin/arm64") in the error proves the runtime
     // canonicalized "arm64" to "aarch64" before checking target support.
     expect(run.status).toBe(1);
-    expect(run.stderr).toContain("unsupported target: darwin/aarch64");
+    expect(run.stderr).toBe(
+      failure(
+        "unsupported target: darwin/aarch64",
+        "detected uname: Darwin arm64",
+        "configured targets: linux/x86_64",
+      ),
+    );
+    expectRequests([]);
+  });
+
+  test("diagnostics name canonical targets even when the config publishes custom asset labels", async () => {
+    // CUSTOM_ARCH_LABEL_CONFIG publishes linux/x86_64 as "x64", so a diagnostic
+    // that leaked the asset label would say "linux/x64" here.
+    const env = createInstallerRunEnv();
+    const run = await env.run(testScript(CUSTOM_ARCH_LABEL_CONFIG), {
+      unameOs: "Darwin",
+      unameArch: "arm64",
+    });
+
+    expect(run.status).toBe(1);
+    expect(run.stderr).toBe(
+      failure(
+        "unsupported target: darwin/aarch64",
+        "detected uname: Darwin arm64",
+        "configured targets: linux/x86_64",
+      ),
+    );
     expectRequests([]);
   });
 });

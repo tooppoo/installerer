@@ -105,7 +105,11 @@ main() {
 }
 
 fail() {
-  printf '%s\n' "installerer: $*" >&2
+  printf '%s\n' "installerer: ${1-unexpected failure}" >&2
+  [ "$#" -eq 0 ] || shift
+  for detail in "$@"; do
+    printf ' %s\n' "$detail" >&2
+  done
   exit 1
 }
 
@@ -506,25 +510,36 @@ resolve_install_dir() {
 }
 
 detect_target() {
-  os=$(uname -s | tr '[:upper:]' '[:lower:]')
-  arch=$(uname -m)
+  raw_os=$(uname -s)
+  raw_arch=$(uname -m)
+  os=$(printf '%s' "$raw_os" | tr '[:upper:]' '[:lower:]')
+  arch=$raw_arch
 
   case "$os" in
     linux) os=linux ;;
     darwin) os=darwin ;;
-    *) fail "unsupported OS: $os" ;;
+    *) fail "unsupported OS: $os" \
+      "detected uname: $raw_os $raw_arch" \
+      "recognized operating systems: linux, darwin" \
+      "configured targets: linux/x86_64, darwin/aarch64" ;;
   esac
 
   case "$arch" in
     x86_64) arch=x86_64 ;;
     aarch64|arm64) arch=aarch64 ;;
-    *) fail "unsupported architecture: $arch" ;;
+    *) fail "unsupported architecture: $arch" \
+      "detected uname: $raw_os $raw_arch" \
+      "recognized architectures: x86_64, aarch64" \
+      "recognized uname -m values: x86_64, aarch64, arm64" \
+      "configured targets: linux/x86_64, darwin/aarch64" ;;
   esac
 
   case "$os/$arch" in
     linux/x86_64) ;;
     darwin/aarch64) ;;
-    *) fail "unsupported target: $os/$arch" ;;
+    *) fail "unsupported target: $os/$arch" \
+      "detected uname: $raw_os $raw_arch" \
+      "configured targets: linux/x86_64, darwin/aarch64" ;;
   esac
 
   printf '%s %s\n' "$os" "$arch"
