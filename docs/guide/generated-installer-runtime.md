@@ -47,8 +47,9 @@ case "$arch" in
   aarch64|arm64) arch=aarch64 ;;
   *) fail "unsupported architecture: $arch" \
     "detected uname: $raw_os $raw_arch" \
-    "supported architectures: x86_64, aarch64" \
-    "recognized uname -m values: x86_64, aarch64, arm64" ;;
+    "recognized architectures: x86_64, aarch64" \
+    "recognized uname -m values: x86_64, aarch64, arm64" \
+    "configured targets: linux/x86_64" ;;
 esac
 ```
 
@@ -56,22 +57,23 @@ esac
 
 ### Unsupported Target Diagnostics
 
-Stage 1 can fail for three different reasons, each needing different evidence, so each prints its own detail lines below the headline (issue #54). All three report the raw `uname -s`/`uname -m` pair — the input a bug report needs, and the input canonicalization discards — and all three are printed before any network access:
+Stage 1 can fail for three different reasons, each needing different evidence, so each prints its own detail lines below the headline (issue #54). All three report the raw `uname -s`/`uname -m` pair — the input a bug report needs, and the input canonicalization discards — plus the `os/arch` pairs this installer was generated for, and all three are printed before any network access:
 
 - `unsupported OS: <canonical os>` — plus the operating systems the runtime recognizes.
 - `unsupported architecture: <raw uname -m>` — plus the canonical architectures the runtime recognizes, and every `uname -m` spelling accepted for them.
-- `unsupported target: <canonical os>/<canonical arch>` — plus the `os/arch` pairs this installer was generated for.
+- `unsupported target: <canonical os>/<canonical arch>` — the configured targets are the whole answer here, so no runtime list is repeated.
 
-A host the runtime cannot recognize at all reports what it does recognize:
+What the runtime recognizes and what an installer publishes are reported as separate lists, because they are different sets: the runtime of a Linux-only installer still recognizes `darwin`. A host the runtime cannot recognize at all therefore reports both:
 
 ```text
 installerer: unsupported architecture: riscv64
  detected uname: Linux riscv64
- supported architectures: x86_64, aarch64
+ recognized architectures: x86_64, aarch64
  recognized uname -m values: x86_64, aarch64, arm64
+ configured targets: linux/x86_64, linux/aarch64
 ```
 
-A host the runtime recognizes, but which this installer publishes no assets for, reports the configured targets instead:
+A host the runtime does recognize, but which this installer publishes no assets for, has nothing to say about recognition:
 
 ```text
 installerer: unsupported target: darwin/aarch64

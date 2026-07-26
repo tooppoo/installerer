@@ -13,12 +13,38 @@ import type { RenderContext } from "../renderContext";
  * The three rejection paths fail for different reasons and therefore carry
  * different diagnostics (issue #54): an OS or architecture the runtime does not
  * recognize at all, versus a recognized pair the generated installer was not
- * configured to publish. Each case's accepted values and the list its
- * diagnostic prints come from the same definition, so the two cannot drift.
- * Raw `uname` output is kept alongside the canonical values because it is what
- * a bug report needs and canonicalization discards it.
+ * configured to publish. Two rules keep those diagnostics honest.
+ *
+ * Recognized and configured are named separately. What the runtime recognizes is
+ * wider than what an installer publishes — a Linux-only installer still
+ * recognizes `darwin` — so every path also reports the configured targets, and
+ * the runtime lists never claim to be what is "supported".
+ *
+ * Each list is rendered from the same definition as the `case` arms it
+ * describes, so a value the runtime accepts cannot go missing from the list a
+ * diagnostic advertises. Raw `uname` output is reported alongside the canonical
+ * values because it is what a bug report needs and canonicalization discards it.
  */
 export function renderTarget({ config }: RenderContext): string {
+  const detectedUname = "detected uname: $raw_os $raw_arch";
+  const configuredTargets = `configured targets: ${diagnosticList(canonicalTargets(config.targets))}`;
+
+  const unsupportedOs = failCall("unsupported OS: $os", [
+    detectedUname,
+    `recognized operating systems: ${diagnosticList(TARGET_OPERATING_SYSTEMS)}`,
+    configuredTargets,
+  ]);
+  const unsupportedArch = failCall("unsupported architecture: $arch", [
+    detectedUname,
+    `recognized architectures: ${diagnosticList(CANONICAL_ARCHITECTURES)}`,
+    `recognized uname -m values: ${diagnosticList(recognizedUnameArchitectures())}`,
+    configuredTargets,
+  ]);
+  const unsupportedTarget = failCall("unsupported target: $os/$arch", [
+    detectedUname,
+    configuredTargets,
+  ]);
+
   return `detect_target() {
   raw_os=$(uname -s)
   raw_arch=$(uname -m)
@@ -27,30 +53,28 @@ export function renderTarget({ config }: RenderContext): string {
 
   case "$os" in
 ${osCases()}
-    *) fail "unsupported OS: $os" \\
-      "detected uname: $raw_os $raw_arch" \\
-      "supported operating systems: ${diagnosticList(TARGET_OPERATING_SYSTEMS)}" ;;
+    *) ${unsupportedOs} ;;
   esac
 
   case "$arch" in
 ${archCases()}
-    *) fail "unsupported architecture: $arch" \\
-      "detected uname: $raw_os $raw_arch" \\
-      "supported architectures: ${diagnosticList(CANONICAL_ARCHITECTURES)}" \\
-      "recognized uname -m values: ${diagnosticList(recognizedUnameArchitectures())}" ;;
+    *) ${unsupportedArch} ;;
   esac
 
   case "$os/$arch" in
 ${targetCases(config.targets)}
-    *) fail "unsupported target: $os/$arch" \\
-      "detected uname: $raw_os $raw_arch" \\
-      "configured targets: ${diagnosticList(canonicalTargets(config.targets))}" ;;
+    *) ${unsupportedTarget} ;;
   esac
 
   printf '%s %s\\n' "$os" "$arch"
 }
 
 `;
+}
+
+/** Renders one `fail` call, continuing each diagnostic detail onto its own line inside the `case` arm. */
+function failCall(headline: string, details: readonly string[]) {
+  return [`fail "${headline}"`, ...details.map((detail) => `"${detail}"`)].join(" \\\n      ");
 }
 
 function osCases() {

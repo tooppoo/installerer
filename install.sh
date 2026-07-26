@@ -105,8 +105,8 @@ main() {
 }
 
 fail() {
-  printf '%s\n' "installerer: $1" >&2
-  shift
+  printf '%s\n' "installerer: ${1-unexpected failure}" >&2
+  [ "$#" -eq 0 ] || shift
   for detail in "$@"; do
     printf ' %s\n' "$detail" >&2
   done
@@ -520,7 +520,8 @@ detect_target() {
     darwin) os=darwin ;;
     *) fail "unsupported OS: $os" \
       "detected uname: $raw_os $raw_arch" \
-      "supported operating systems: linux, darwin" ;;
+      "recognized operating systems: linux, darwin" \
+      "configured targets: linux/x86_64, linux/aarch64, darwin/x86_64, darwin/aarch64" ;;
   esac
 
   case "$arch" in
@@ -528,8 +529,9 @@ detect_target() {
     aarch64|arm64) arch=aarch64 ;;
     *) fail "unsupported architecture: $arch" \
       "detected uname: $raw_os $raw_arch" \
-      "supported architectures: x86_64, aarch64" \
-      "recognized uname -m values: x86_64, aarch64, arm64" ;;
+      "recognized architectures: x86_64, aarch64" \
+      "recognized uname -m values: x86_64, aarch64, arm64" \
+      "configured targets: linux/x86_64, linux/aarch64, darwin/x86_64, darwin/aarch64" ;;
   esac
 
   case "$os/$arch" in

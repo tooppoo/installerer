@@ -517,7 +517,8 @@ detect_target
       failure(
         "unsupported OS: sunos",
         "detected uname: SunOS sparc64",
-        "supported operating systems: linux, darwin",
+        "recognized operating systems: linux, darwin",
+        "configured targets: linux/x86_64",
       ),
     );
   });
@@ -534,8 +535,9 @@ detect_target
         failure(
           `unsupported architecture: ${unameM}`,
           `detected uname: Linux ${unameM}`,
-          "supported architectures: x86_64, aarch64",
+          "recognized architectures: x86_64, aarch64",
           "recognized uname -m values: x86_64, aarch64, arm64",
+          "configured targets: linux/x86_64",
         ),
       );
     },
@@ -567,8 +569,9 @@ detect_target
       failure(
         "unsupported architecture: riscv64",
         "detected uname: Linux riscv64",
-        "supported architectures: x86_64, aarch64",
+        "recognized architectures: x86_64, aarch64",
         "recognized uname -m values: x86_64, aarch64, arm64",
+        "configured targets: linux/x86_64",
       ),
     );
   });
