@@ -18,6 +18,8 @@
     "build:npm": "bun run --cwd packages/cli build",
     "docs:generate": "bun scripts/generate-runtime-dependency-docs.ts && bun scripts/generate-exit-code-docs.ts && bun run --cwd apps/web docs:generate",
     "docs:check": "bun scripts/generate-runtime-dependency-docs.ts --check && bun scripts/generate-exit-code-docs.ts --check && bun run --cwd apps/web docs:check",
+    "installer:generate": "bun scripts/generate-root-installer.ts",
+    "installer:check": "bun scripts/generate-root-installer.ts --check",
     "test": "bun test",
     "test:update-snapshots": "UPDATE_INSTALLER_SNAPSHOTS=1 bun test",
     "lint": "oxlint --deny-warnings .",

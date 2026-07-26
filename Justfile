@@ -24,6 +24,9 @@ e2e:
 _check:
   bun install --frozen-lockfile
   bun run docs:check
+  # installer:check, never installer:generate: the point is to fail on a stale
+  # committed install.sh, and a generate step here would silently self-heal it.
+  bun run installer:check
   bun run lint
   bun run check:boundaries
   bun test --coverage
