@@ -661,37 +661,62 @@ describe("generated runtime binary-path leading-hyphen guard", () => {
 });
 
 describe("unsupported target simulation via uname shim", () => {
-  test("unsupported OS fails before any network access", async () => {
+  /** stderr of one `fail` call: the prefixed headline plus one indented line per diagnostic detail. */
+  const failure = (headline: string, ...details: string[]) =>
+    [`installerer: ${headline}`, ...details.map((detail) => ` ${detail}`), ""].join("\n");
+
+  test("unsupported OS reports the raw uname and the supported OS list before any network access", async () => {
     const env = createInstallerRunEnv();
     const run = await env.run(testScript(WITHOUT_VERSION_CONFIG), { unameOs: "SunOS" });
 
     expect(run.status).toBe(1);
-    expect(run.stderr).toContain("unsupported OS: sunos");
+    expect(run.stderr).toBe(
+      failure(
+        "unsupported OS: sunos",
+        "detected uname: SunOS x86_64",
+        "supported operating systems: linux, darwin",
+      ),
+    );
     expectRequests([]);
   });
 
-  test("unsupported architecture fails before any network access", async () => {
+  test("unsupported architecture reports the raw uname and the accepted values before any network access", async () => {
     const env = createInstallerRunEnv();
     const run = await env.run(testScript(WITHOUT_VERSION_CONFIG), { unameArch: "mips" });
 
     expect(run.status).toBe(1);
-    expect(run.stderr).toContain("unsupported architecture: mips");
+    expect(run.stderr).toBe(
+      failure(
+        "unsupported architecture: mips",
+        "detected uname: Linux mips",
+        "supported architectures: x86_64, aarch64",
+        "recognized uname -m values: x86_64, aarch64, arm64",
+      ),
+    );
     expectRequests([]);
   });
 
   test("amd64 is not accepted as a raw uname -m value", async () => {
     // The initial runtime canonicalization mapping only recognizes the real
     // `uname -m` outputs x86_64/aarch64/arm64. `amd64` is an asset-label
-    // spelling, not a runtime architecture, and must not be special-cased.
+    // spelling, not a runtime architecture, and must not be special-cased —
+    // so it is rejected, and the diagnostic names the values that would work.
     const env = createInstallerRunEnv();
     const run = await env.run(testScript(WITHOUT_VERSION_CONFIG), { unameArch: "amd64" });
 
     expect(run.status).toBe(1);
-    expect(run.stderr).toContain("unsupported architecture: amd64");
+    expect(run.stderr).toBe(
+      failure(
+        "unsupported architecture: amd64",
+        "detected uname: Linux amd64",
+        "supported architectures: x86_64, aarch64",
+        "recognized uname -m values: x86_64, aarch64, arm64",
+      ),
+    );
     expectRequests([]);
   });
 
-  test("recognized but unconfigured target fails before any network access", async () => {
+  test("recognized but unconfigured target reports the configured targets before any network access", async () => {
     const env = createInstallerRunEnv();
     const run = await env.run(testScript(WITH_VERSION_CONFIG), {
       unameOs: "Darwin",
@@ -701,7 +726,33 @@ describe("unsupported target simulation via uname shim", () => {
     // "darwin/aarch64" (not "darwin/arm64") in the error proves the runtime
     // canonicalized "arm64" to "aarch64" before checking target support.
     expect(run.status).toBe(1);
-    expect(run.stderr).toContain("unsupported target: darwin/aarch64");
+    expect(run.stderr).toBe(
+      failure(
+        "unsupported target: darwin/aarch64",
+        "detected uname: Darwin arm64",
+        "configured targets: linux/x86_64",
+      ),
+    );
+    expectRequests([]);
+  });
+
+  test("diagnostics name canonical targets even when the config publishes custom asset labels", async () => {
+    // CUSTOM_ARCH_LABEL_CONFIG publishes linux/x86_64 as "x64", so a diagnostic
+    // that leaked the asset label would say "linux/x64" here.
+    const env = createInstallerRunEnv();
+    const run = await env.run(testScript(CUSTOM_ARCH_LABEL_CONFIG), {
+      unameOs: "Darwin",
+      unameArch: "arm64",
+    });
+
+    expect(run.status).toBe(1);
+    expect(run.stderr).toBe(
+      failure(
+        "unsupported target: darwin/aarch64",
+        "detected uname: Darwin arm64",
+        "configured targets: linux/x86_64",
+      ),
+    );
     expectRequests([]);
   });
 });

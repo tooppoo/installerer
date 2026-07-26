@@ -477,15 +477,19 @@ render_archive_asset_name "v1.2.3" "linux" "x86_64"
     expect(detectTarget("lowercase", "Darwin", "aarch64", targets)).toBe("darwin aarch64\n");
   });
 
-  const detectTargetFailure = (unameM: string) => {
-    const result = validateInstallerConfig(configInput);
+  const detectTargetFailure = (
+    unameS: string,
+    unameM: string,
+    configOverrides: Record<string, unknown> = {},
+  ) => {
+    const result = validateInstallerConfig({ ...configInput, ...configOverrides });
     if (!result.ok) {
       throw new Error("config should be valid");
     }
     const harness = `
 uname() {
   case "$1" in
-    -s) printf '%s' "Linux" ;;
+    -s) printf '%s' "$UNAME_S_FIXTURE" ;;
     -m) printf '%s' "$UNAME_M_FIXTURE" ;;
   esac
 }
@@ -494,19 +498,90 @@ detect_target
     const script = generateInstaller(result.config).replace('\nmain "$@"\n', `\n${harness}\n`);
     return spawnSync("sh", ["-s"], {
       input: script,
-      env: { ...process.env, UNAME_M_FIXTURE: unameM },
+      env: { ...process.env, UNAME_S_FIXTURE: unameS, UNAME_M_FIXTURE: unameM },
       encoding: "utf8",
     });
   };
 
+  /** stderr of one `fail` call: the prefixed headline plus one indented line per diagnostic detail. */
+  const failure = (headline: string, ...details: string[]) =>
+    [`installerer: ${headline}`, ...details.map((detail) => ` ${detail}`), ""].join("\n");
+
+  test("detect_target rejects an unsupported OS before it ever looks at the architecture", () => {
+    // sparc64 would also fail the architecture case; the diagnostic naming only
+    // the OS proves detection stops at the first stage that cannot proceed.
+    const result = detectTargetFailure("SunOS", "sparc64");
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toBe(
+      failure(
+        "unsupported OS: sunos",
+        "detected uname: SunOS sparc64",
+        "supported operating systems: linux, darwin",
+      ),
+    );
+  });
+
   // amd64 is a common asset-label spelling, not a real uname -m output, and
   // must not be special-cased in runtime canonicalization.
   test.each(["amd64", "mips", "riscv64"])(
-    "detect_target rejects unsupported architecture %j",
+    "detect_target rejects unsupported architecture %j with the raw uname and the accepted values",
     (unameM) => {
-      const result = detectTargetFailure(unameM);
+      const result = detectTargetFailure("Linux", unameM);
+
       expect(result.status).not.toBe(0);
-      expect(result.stderr).toContain(`unsupported architecture: ${unameM}`);
+      expect(result.stderr).toBe(
+        failure(
+          `unsupported architecture: ${unameM}`,
+          `detected uname: Linux ${unameM}`,
+          "supported architectures: x86_64, aarch64",
+          "recognized uname -m values: x86_64, aarch64, arm64",
+        ),
+      );
     },
   );
+
+  test("detect_target rejects a recognized but unconfigured target with the configured target list", () => {
+    const result = detectTargetFailure("Darwin", "arm64");
+
+    // "darwin/aarch64" (not "darwin/arm64") in the headline proves the pair was
+    // canonicalized before being checked against the configured targets.
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toBe(
+      failure(
+        "unsupported target: darwin/aarch64",
+        "detected uname: Darwin arm64",
+        "configured targets: linux/x86_64",
+      ),
+    );
+  });
+
+  // A configured asset label must never reach a diagnostic: the lists describe
+  // which hosts the installer runs on, not what its release assets are called.
+  const goarchStyleLabels = { architectureLabels: { x86_64: "amd64", aarch64: "arm64" } };
+
+  test("architecture diagnostics stay canonical when architectureLabels are customized", () => {
+    const result = detectTargetFailure("Linux", "riscv64", goarchStyleLabels);
+
+    expect(result.stderr).toBe(
+      failure(
+        "unsupported architecture: riscv64",
+        "detected uname: Linux riscv64",
+        "supported architectures: x86_64, aarch64",
+        "recognized uname -m values: x86_64, aarch64, arm64",
+      ),
+    );
+  });
+
+  test("target diagnostics stay canonical when architectureLabels are customized", () => {
+    const result = detectTargetFailure("Darwin", "arm64", goarchStyleLabels);
+
+    expect(result.stderr).toBe(
+      failure(
+        "unsupported target: darwin/aarch64",
+        "detected uname: Darwin arm64",
+        "configured targets: linux/x86_64",
+      ),
+    );
+  });
 });

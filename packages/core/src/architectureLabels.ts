@@ -10,6 +10,22 @@ import type { ValidationError } from "./validation";
 export const CANONICAL_ARCHITECTURES: readonly TargetArch[] = ["x86_64", "aarch64"];
 
 /**
+ * `uname -m` outputs the generated runtime canonicalizes to each canonical
+ * architecture. Both the generated `case` arms and the unsupported-architecture
+ * diagnostic are rendered from this one mapping, so a host the runtime accepts
+ * can never be missing from the list the diagnostic advertises.
+ *
+ * Asset-label spellings (`amd64`, `x64`, ...) must never be added here: they are
+ * not `uname -m` outputs, and accepting one would conflate the two concepts
+ * docs/adr/20260703T090945Z_canonical-architecture-vs-asset-architecture-label.md
+ * separates.
+ */
+export const UNAME_ARCHITECTURES: Record<TargetArch, readonly string[]> = {
+  x86_64: ["x86_64"],
+  aarch64: ["aarch64", "arm64"],
+};
+
+/**
  * Representative asset-name label spellings offered as UI presets per
  * canonical architecture. Any other value must be entered as a custom label.
  */

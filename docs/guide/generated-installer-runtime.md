@@ -39,17 +39,47 @@ raw runtime OS/architecture (uname -s / uname -m)
   -> archive asset name
 ```
 
-**Stage 1 — runtime canonicalization.** `detect_target()` reads `uname -s`/`uname -m` and resolves them to a canonical OS/architecture pair. The initial architecture mapping only recognizes real `uname -m` outputs:
+**Stage 1 — runtime canonicalization.** `detect_target()` reads `uname -s`/`uname -m`, keeps both raw values for diagnostics, and resolves them to a canonical OS/architecture pair. The initial architecture mapping only recognizes real `uname -m` outputs:
 
 ```sh
 case "$arch" in
   x86_64) arch=x86_64 ;;
   aarch64|arm64) arch=aarch64 ;;
-  *) fail "unsupported architecture: $arch" ;;
+  *) fail "unsupported architecture: $arch" \
+    "detected uname: $raw_os $raw_arch" \
+    "supported architectures: x86_64, aarch64" \
+    "recognized uname -m values: x86_64, aarch64, arm64" ;;
 esac
 ```
 
 `arm64` (as reported by some `uname -m` builds) canonicalizes to `aarch64`. `amd64` is not accepted here — it is a Release-asset-label spelling, not a `uname -m` output, and is out of scope for this initial mapping. Any other value fails immediately with `unsupported architecture: <value>`, before the configured `os/arch` target list is even consulted. `detect_target()` then checks the canonical `os/arch` pair against the configured `targets` and fails with `unsupported target: <os>/<arch>` if the pair was not selected. `detect_target()` always outputs the canonical lowercase pair; asset-name spelling concerns (`archive.osCase` casing, `architectureLabels`) are applied downstream by `render_archive_asset_name()` and `resolve_asset_arch_label()`.
+
+### Unsupported Target Diagnostics
+
+Stage 1 can fail for three different reasons, each needing different evidence, so each prints its own detail lines below the headline (issue #54). All three report the raw `uname -s`/`uname -m` pair — the input a bug report needs, and the input canonicalization discards — and all three are printed before any network access:
+
+- `unsupported OS: <canonical os>` — plus the operating systems the runtime recognizes.
+- `unsupported architecture: <raw uname -m>` — plus the canonical architectures the runtime recognizes, and every `uname -m` spelling accepted for them.
+- `unsupported target: <canonical os>/<canonical arch>` — plus the `os/arch` pairs this installer was generated for.
+
+A host the runtime cannot recognize at all reports what it does recognize:
+
+```text
+installerer: unsupported architecture: riscv64
+ detected uname: Linux riscv64
+ supported architectures: x86_64, aarch64
+ recognized uname -m values: x86_64, aarch64, arm64
+```
+
+A host the runtime recognizes, but which this installer publishes no assets for, reports the configured targets instead:
+
+```text
+installerer: unsupported target: darwin/aarch64
+ detected uname: Darwin arm64
+ configured targets: linux/x86_64, linux/aarch64
+```
+
+Each list is rendered from the same definition as the `case` arms it describes, so a value the runtime accepts cannot go missing from the list a diagnostic advertises. The lists name canonical values only: `configured targets` reports `targets` as configured, never the `asset_arch_label` those targets publish under, so a project publishing `linux/x86_64` as `amd64` still reads `linux/x86_64` here.
 
 **Stage 2 — architecture label resolution.** `resolve_asset_arch_label()` maps the canonical OS/architecture pair to the `asset_arch_label` embedded in Release asset names, using a `case` statement generated from `architectureLabels`. The mapping is per OS, so the same canonical architecture may publish under a different label on each OS:
 
