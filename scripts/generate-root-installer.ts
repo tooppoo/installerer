@@ -103,9 +103,12 @@ if (process.argv.includes("--check")) {
     if (exitCode !== 0) {
       outcome = { kind: "generate-failed", exitCode };
     } else {
-      // Compared as bytes, not as decoded text: two different invalid UTF-8
-      // sequences both decode to U+FFFD and would compare equal, which is a
-      // corrupt committed file reported as being in sync.
+      // Compared as bytes, not as decoded text, because decoding hides exactly
+      // the corruption that matters here: `Bun.file().text()` strips a leading
+      // BOM, so a committed install.sh carrying one — an ordinary artifact of
+      // editing it on Windows — would read as in sync while shipping EF BB BF
+      // ahead of the shebang. Two different invalid UTF-8 sequences likewise
+      // both decode to U+FFFD.
       const expected = Buffer.from(await Bun.file(candidatePath).arrayBuffer());
       const existing = (await Bun.file(outputPath).exists())
         ? Buffer.from(await Bun.file(outputPath).arrayBuffer())
