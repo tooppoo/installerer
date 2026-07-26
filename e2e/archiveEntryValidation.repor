@@ -533,14 +533,54 @@ case "zip installs when exactly one entry carries the configured path" {
 }
 
 case "zip rejects two entries carrying the configured path" {
-  write <"payload/bin/demo"> "first entry\n"
-  write <"payload/bin/demo-second"> "second entry\n"
+  write <"tools/write-duplicate-zip.sh"> ```
+    # Writes a zip whose central directory names bin/demo twice, which no
+    # invocation of `zip` produces: it refuses a repeated name outright, and
+    # renaming an entry into a duplicate afterwards with `zipnote` succeeded on
+    # GNU/Linux while silently doing nothing on macOS. A crafted archive is
+    # bytes, so this writes the bytes.
+    #
+    # Stored (uncompressed) entries, each with its own local header, and one
+    # central directory record per entry. Both records carry the real CRC-32 of
+    # their data, so `unzip -t` verifies the archive: nothing here is only
+    # well-formed enough to be listed.
+    set -eu
+    out=$1
+    rm -f -- "$out"
+    # entry 1: local file header, name, data
+    printf 'PK\003\004\012\000\000\000\000\000\000\000\000\000\350\134-\230\014\000\000\000\014\000\000\000\010\000\000\000bin/demofirst entry\n' >> "$out"
+    # entry 2: local file header, name, data
+    printf 'PK\003\004\012\000\000\000\000\000\000\000\000\000n\330\347\215\015\000\000\000\015\000\000\000\010\000\000\000bin/demosecond entry\n' >> "$out"
+    # entry 1: central directory record
+    printf 'PK\001\002\024\000\012\000\000\000\000\000\000\000\000\000\350\134-\230\014\000\000\000\014\000\000\000\010\000\000\000\000\000\000\000\000\000\000\000\244\201\000\000\000\000bin/demo' >> "$out"
+    # entry 2: central directory record, same name, own local header
+    printf 'PK\001\002\024\000\012\000\000\000\000\000\000\000\000\000n\330\347\215\015\000\000\000\015\000\000\000\010\000\000\000\000\000\000\000\000\000\000\000\244\201\062\000\000\000bin/demo' >> "$out"
+    # end of central directory, entry count 2
+    printf 'PK\005\006\000\000\000\000\002\000\002\000l\000\000\000e\000\000\000\000\000' >> "$out"
+    ```
   write <"bin/demo"> "existing binary\n"
 
-  $ (cd payload && zip -qy ../fixture.zip bin/demo bin/demo-second)
-  # `zip` refuses to write the same name twice; renaming the second entry
-  # afterwards produces the duplicate an attacker-supplied archive could carry.
-  $ printf '@ bin/demo-second\n@=bin/demo\n@ (comment above this line)\n' | zipnote -w fixture.zip
+  $ sh tools/write-duplicate-zip.sh fixture.zip
+  $ unzip -Z1 fixture.zip
+
+  assert {
+    exit 0
+    # The fixture is what this case rests on, so it is verified before the run
+    # rather than assumed: a build that stopped producing a duplicate would
+    # otherwise let the install legitimately succeed and read as a product bug.
+    stdout text_equals ```
+      bin/demo
+      bin/demo
+      ```
+  }
+
+  $ unzip -t fixture.zip
+
+  assert {
+    exit 0
+    stdout contains "No errors detected"
+  }
+
   $ sh tools/publish-zip.sh fixture.zip
   $ HOME="$PWD" TMPDIR="$PWD/tmp" installer-zip
 

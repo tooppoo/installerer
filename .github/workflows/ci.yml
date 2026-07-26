@@ -61,7 +61,7 @@ jobs:
       - run: sh scripts/dev/setup-reportage.sh
 
       - name: archive entry e2e (reportage)
-        run: reportage --config reportage.archive-entry.kdl
+        run: reportage --config reportage.macos.kdl
 
   installer-smoke-test:
     uses: tooppoo/github-release-workflows/.github/workflows/wf-installer-smoke-test.yml@main

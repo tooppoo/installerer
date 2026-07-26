@@ -670,6 +670,17 @@ list_archive_entries() {
       fail "unsupported archive format: $ARCHIVE_FORMAT"
       ;;
   esac
+  # The listing is echoed from the file rather than the command being piped into
+  # tee: a pipeline reports only its last command's status, and fail() inside a
+  # pipeline component runs in a subshell, so a listing failure would neither be
+  # detected nor stop the install. Reading the file back keeps that failure on
+  # the command itself and keeps this print unable to change the verdict.
+  #
+  # Control characters are removed first because entry names are Release
+  # content, and this goes to a terminal. tr is already required for URL
+  # encoding, so echoing the listing costs no new dependency.
+  printf '%s\n' "installerer: archive entries:"
+  tr -d '\000-\010\013\014\016-\037\177' < "$listing_path"
 }
 
 require_unique_archive_entry() {
