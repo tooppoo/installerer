@@ -35,6 +35,7 @@
  *   bun scripts/generate-root-installer.ts          # (re)generate install.sh
  *   bun scripts/generate-root-installer.ts --check  # fail if install.sh is stale
  */
+import { Buffer } from "node:buffer";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -59,8 +60,11 @@ const relativeOutputPath = path.relative(root, outputPath);
 function generateTo(outPath: string): number {
   const result = generateCommand.run(["--config", configArg, "--out", outPath], root);
 
-  // Config warnings (archive template shapes) are about the config, not about
-  // drift, so they are surfaced without failing the run.
+  // The command's stderr is the only channel that says why generation failed —
+  // the follow-up line below reports the exit code alone — so it is passed
+  // through verbatim whatever the outcome. On success it instead carries
+  // archive-template warnings, which describe the config rather than drift and
+  // so do not fail the run.
   if (result.stderr) {
     process.stderr.write(result.stderr);
   }
@@ -99,17 +103,22 @@ if (process.argv.includes("--check")) {
     if (exitCode !== 0) {
       outcome = { kind: "generate-failed", exitCode };
     } else {
-      const expected = await Bun.file(candidatePath).text();
+      // Compared as bytes, not as decoded text: two different invalid UTF-8
+      // sequences both decode to U+FFFD and would compare equal, which is a
+      // corrupt committed file reported as being in sync.
+      const expected = Buffer.from(await Bun.file(candidatePath).arrayBuffer());
       const existing = (await Bun.file(outputPath).exists())
-        ? await Bun.file(outputPath).text()
+        ? Buffer.from(await Bun.file(outputPath).arrayBuffer())
         : null;
 
       outcome =
-        existing === expected
+        existing !== null && existing.equals(expected)
           ? { kind: "in-sync" }
           : {
               kind: "stale",
-              lineEndingsOnly: existing !== null && existing.replace(/\r\n/g, "\n") === expected,
+              lineEndingsOnly:
+                existing !== null &&
+                existing.toString("utf8").replace(/\r\n/g, "\n") === expected.toString("utf8"),
             };
     }
   } finally {
