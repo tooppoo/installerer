@@ -4,6 +4,9 @@
  * already cover behavior; this adds basic POSIX sh quality checks on top,
  * without replacing them.
  *
+ * The repository's own committed `install.sh` is checked as well: it is the file
+ * README tells users to pipe into `sh`, so it should clear the same bar.
+ *
  * Usage:
  *   bun run shellcheck:generated
  *   bun scripts/ci/shellcheck-generated.ts
@@ -23,6 +26,8 @@ async function runShellcheck(args: readonly string[]): Promise<number> {
   });
   return proc.exited;
 }
+
+const committedInstallerPath = path.join(import.meta.dir, "..", "..", "install.sh");
 
 async function main(): Promise<void> {
   console.log("ShellCheck version:");
@@ -50,8 +55,16 @@ async function main(): Promise<void> {
       scriptPaths.push(scriptPath);
     }
 
-    console.log(`Running ShellCheck over ${scriptPaths.length} generated installer(s)...`);
-    const exitCode = await runShellcheck(["-s", "sh", "--severity=warning", ...scriptPaths]);
+    console.log(
+      `Running ShellCheck over ${scriptPaths.length} generated installer(s) and install.sh...`,
+    );
+    const exitCode = await runShellcheck([
+      "-s",
+      "sh",
+      "--severity=warning",
+      ...scriptPaths,
+      committedInstallerPath,
+    ]);
 
     if (exitCode !== 0) {
       process.exitCode = exitCode;

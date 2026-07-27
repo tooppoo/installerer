@@ -79,4 +79,6 @@ bun run docs:generate
 
 CI verifies the generated files are in sync via `bun run docs:check`.
 
+This repository's own [`install.sh`](install.sh) is generated too, by `installerer` itself from [`installerer.kdl`](installerer.kdl). After changing the installer generator, regenerate it with `bun run installer:generate`; CI verifies it is in sync via `bun run installer:check`.
+
 This project was created using `bun init` in bun v1.3.14. [Bun](https://bun.com) is a fast all-in-one JavaScript runtime.

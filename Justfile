@@ -24,6 +24,7 @@ e2e:
 _check:
   bun install --frozen-lockfile
   bun run docs:check
+  bun run installer:check
   bun run lint
   bun run check:boundaries
   bun test --coverage
