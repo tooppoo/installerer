@@ -101,7 +101,7 @@ case "tar.gz installs when exactly one entry carries the configured path" {
 
   assert {
     exit 0
-    stderr empty
+    stdout empty
     file <".local/bin/rellog"> text_equals ```
       #!/bin/sh
       echo rellog fixture
@@ -138,6 +138,7 @@ case "tar.gz rejects two entries carrying the configured path" {
 
   assert {
     exit 1
+    stdout empty
     stderr contains "archive contains 2 entries matching bin/rellog"
     # The ambiguity is its own error class, reported before any extraction.
     not {
@@ -166,6 +167,7 @@ case "tar.gz reports a missing entry as missing, not as a failed extraction" {
 
   assert {
     exit 1
+    stdout empty
     stderr contains "archive entry not found: bin/rellog"
     not {
       stderr contains "failed to extract"
@@ -192,6 +194,7 @@ case "tar.gz does not accept an entry name that only extends the configured path
 
   assert {
     exit 1
+    stdout empty
     stderr contains "archive entry not found: bin/rellog"
     not {
       file <".local/bin/rellog"> exists
@@ -207,6 +210,7 @@ case "tar.gz does not accept an entry name that only ends with the configured pa
 
   assert {
     exit 1
+    stdout empty
     stderr contains "archive entry not found: bin/rellog"
     not {
       file <".local/bin/rellog"> exists
@@ -222,6 +226,7 @@ case "tar.gz does not accept an entry name that only nests under the configured 
 
   assert {
     exit 1
+    stdout empty
     stderr contains "archive entry not found: bin/rellog"
     not {
       file <".local/bin/rellog"> exists
@@ -256,6 +261,7 @@ case "tar.gz rejects a dot-prefixed spelling alongside the exact name" {
 
   assert {
     exit 1
+    stdout empty
     stderr contains "archive contains 2 entries matching bin/rellog"
     not {
       stderr contains "failed to extract"
@@ -273,6 +279,7 @@ case "tar.gz rejects an archive whose only match is dot-prefixed" {
 
   assert {
     exit 1
+    stdout empty
     stderr contains "archive stores bin/rellog under an equivalent path spelling"
     not {
       stderr contains "failed to extract"
@@ -291,6 +298,7 @@ case "tar.gz rejects an interior-dot spelling alongside the exact name" {
 
   assert {
     exit 1
+    stdout empty
     stderr contains "archive contains 2 entries matching bin/rellog"
     not {
       stderr contains "failed to extract"
@@ -308,6 +316,7 @@ case "tar.gz rejects an archive whose only match has an interior dot" {
 
   assert {
     exit 1
+    stdout empty
     stderr contains "archive stores bin/rellog under an equivalent path spelling"
     not {
       stderr contains "failed to extract"
@@ -326,6 +335,7 @@ case "tar.gz rejects a doubled-slash spelling alongside the exact name" {
 
   assert {
     exit 1
+    stdout empty
     stderr contains "archive contains 2 entries matching bin/rellog"
     not {
       stderr contains "failed to extract"
@@ -343,6 +353,7 @@ case "tar.gz rejects an archive whose only match has a doubled slash" {
 
   assert {
     exit 1
+    stdout empty
     stderr contains "archive stores bin/rellog under an equivalent path spelling"
     not {
       stderr contains "failed to extract"
@@ -372,6 +383,7 @@ case "tar.gz stops when the archive cannot be listed" {
 
   assert {
     exit 1
+    stdout empty
     stderr contains "failed to list tar.gz archive entries"
     not {
       stderr contains "failed to extract"
@@ -412,6 +424,7 @@ case "tar.gz rejects a symlink entry as a symlink, whatever it points at" {
 
   assert {
     exit 1
+    stdout empty
     stderr contains "archive binary entry must not be a symlink: bin/rellog"
     # The link target is a regular file, so a lone `-f` test would have accepted
     # it and installed /etc/passwd's content.
@@ -432,6 +445,7 @@ case "tar.gz rejects a FIFO entry as a non-regular file" {
 
   assert {
     exit 1
+    stdout empty
     stderr contains "archive binary entry is not a regular file: bin/rellog"
     file <".local/bin/rellog"> text_equals "existing binary\n"
   }
@@ -462,7 +476,7 @@ case "tar.gz installs a hardlinked entry that extracts as a regular file" {
 
   assert {
     exit 0
-    stderr empty
+    stdout empty
     file <".local/bin/rellog"> text_equals ```
       #!/bin/sh
       echo rellog fixture
@@ -480,6 +494,7 @@ case "tar.gz reports a hardlink entry whose target is not extracted as a failed 
 
   assert {
     exit 1
+    stdout empty
     stderr contains "failed to extract bin/rellog from tar.gz archive"
     file <".local/bin/rellog"> text_equals "existing binary\n"
   }
@@ -517,7 +532,7 @@ case "zip installs when exactly one entry carries the configured path" {
 
   assert {
     exit 0
-    stderr empty
+    stdout empty
     file <"bin/demo"> text_equals ```
       #!/bin/sh
       echo demo fixture
@@ -586,6 +601,7 @@ case "zip rejects two entries carrying the configured path" {
 
   assert {
     exit 1
+    stdout empty
     stderr contains "archive contains 2 entries matching bin/demo"
     not {
       stderr contains "failed to extract"
@@ -604,6 +620,7 @@ case "zip reports a missing entry as missing, not as a failed extraction" {
 
   assert {
     exit 1
+    stdout empty
     stderr contains "archive entry not found: bin/demo"
     not {
       stderr contains "failed to extract"
@@ -625,6 +642,7 @@ case "zip rejects a symlink entry as a symlink, whatever it points at" {
 
   assert {
     exit 1
+    stdout empty
     stderr contains "archive binary entry must not be a symlink: bin/demo"
     not {
       stderr contains "is not a regular file"
@@ -643,6 +661,7 @@ case "zip stops when the archive cannot be listed" {
 
   assert {
     exit 1
+    stdout empty
     stderr contains "failed to list zip archive entries"
     not {
       stderr contains "failed to extract"
@@ -694,7 +713,7 @@ case "an all-digit configured path installs its own entry, not a numeric equal" 
 
   assert {
     exit 0
-    stderr empty
+    stdout empty
     file <".local/bin/rellog"> text_equals ```
       #!/bin/sh
       echo numeric fixture
@@ -719,6 +738,7 @@ case "an all-digit configured path does not match a numerically equal entry name
 
   assert {
     exit 1
+    stdout empty
     stderr contains "archive entry not found: 100"
     not {
       stderr contains "failed to extract"
@@ -746,6 +766,7 @@ case "a glob metacharacter in the configured path is matched as a name, not as a
 
   assert {
     exit 1
+    stdout empty
     stderr contains "archive entry not found: bin/[r]ellog"
     not {
       file <".local/bin/rellog"> exists

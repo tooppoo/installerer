@@ -109,6 +109,7 @@ describe("generated installer runtime dispatch", () => {
     const run = runInstaller(script, ["--version", "latest"]);
 
     expect(run.status).toBe(1);
+    expect(run.stdout).toBe("");
     expect(run.stderr).toContain("--version latest is ambiguous");
     expect(run.requestedUrls).toEqual([]);
   });
@@ -125,6 +126,7 @@ describe("generated installer runtime dispatch", () => {
     // the encoded release-tag download URL and fails only at the stub curl.
     // The checksum file is requested before the archive.
     expect(run.status).toBe(1);
+    expect(run.stdout).toBe("");
     expect(run.stderr).toContain("failed to download checksum file");
     expect(run.requestedUrls[0]).toBe(
       "https://github.com/tooppoo/rellog/releases/download/Latest/checksums.txt",
@@ -138,7 +140,8 @@ describe("generated installer runtime dispatch", () => {
       const run = runInstaller(script, []);
 
       expect(run.status).toBe(1);
-      expect(run.stdout).toContain("installerer: install source latest");
+      expect(run.stdout).toBe("");
+      expect(run.stderr).toContain("installerer: install source latest");
       expect(run.stderr).toContain("failed to download checksum file");
       expect(run.requestedUrls).toEqual([
         "https://github.com/tooppoo/rellog/releases/latest/download/checksums.txt",
@@ -153,6 +156,7 @@ describe("generated installer runtime dispatch", () => {
       const run = runInstaller(script, ["--version", "release/v1.2.3"]);
 
       expect(run.status).toBe(1);
+      expect(run.stdout).toBe("");
       expect(run.requestedUrls[0]).toBe(
         "https://github.com/tooppoo/rellog/releases/download/release%2Fv1.2.3/checksums.txt",
       );
@@ -171,7 +175,8 @@ describe("generated installer runtime dispatch", () => {
       });
 
       expect(run.status).toBe(1);
-      expect(run.stdout).toContain("installerer: resolved latest version v9.9.9");
+      expect(run.stdout).toBe("");
+      expect(run.stderr).toContain("installerer: resolved latest version v9.9.9");
       expect(run.stderr).toContain("failed to download checksum file");
       expect(run.requestedUrls).toEqual([
         indexUrl,
@@ -187,7 +192,8 @@ describe("generated installer runtime dispatch", () => {
       const run = runInstaller(script, ["--version", "v1.2.3"]);
 
       expect(run.status).toBe(1);
-      expect(run.stdout).not.toContain("resolved latest version");
+      expect(run.stdout).toBe("");
+      expect(run.stderr).not.toContain("resolved latest version");
       expect(run.requestedUrls).toEqual([
         "https://github.com/tooppoo/rellog/releases/download/v1.2.3/checksums.txt",
       ]);
@@ -199,6 +205,7 @@ describe("generated installer runtime dispatch", () => {
     const run = runInstaller(script, ["--version", "v1 .2"]);
 
     expect(run.status).toBe(1);
+    expect(run.stdout).toBe("");
     expect(run.stderr).toContain("--version must be a valid Git tag");
     expect(run.requestedUrls).toEqual([]);
   });

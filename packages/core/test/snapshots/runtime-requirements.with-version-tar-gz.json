@@ -118,15 +118,6 @@
       }
     },
     {
-      "id": "ls",
-      "label": "ls",
-      "reason": "Lists downloaded and extracted files for diagnostics.",
-      "check": {
-        "type": "command",
-        "command": "ls"
-      }
-    },
-    {
       "id": "tar",
       "label": "tar",
       "reason": "Lists and extracts tar.gz archives.",

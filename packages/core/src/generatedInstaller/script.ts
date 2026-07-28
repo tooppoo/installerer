@@ -5,7 +5,7 @@ import { renderChecksumVerification } from "./sections/checksum";
 import { renderMain, renderMainInvocation, renderUsage } from "./sections/cli";
 import { renderConstants } from "./sections/constants";
 import { renderDependencies } from "./sections/dependencies";
-import { renderFail } from "./sections/diagnostics";
+import { renderFail, renderLog } from "./sections/diagnostics";
 import { renderCurlDownload } from "./sections/download";
 import { renderExtractArchive } from "./sections/extraction";
 import { renderGitTag } from "./sections/gitTag";
@@ -37,6 +37,7 @@ export function composeInstallerScript(context: RenderContext): string {
     renderConstants(context),
     renderMain(),
     renderFail(),
+    renderLog(),
     renderUsage(),
     renderPrintRequirements(context),
     renderCheckRequirements(context),

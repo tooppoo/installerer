@@ -43,12 +43,14 @@ case "latest install resolves the tag from a checksum-index scan, then installs 
 
   assert {
     exit 0
-    stderr empty
-    stdout contains "installerer: resolved latest version v2.0.0"
+    # A normal install exposes no stdout; progress, status, and completion are
+    # stderr (issue #49).
+    stdout empty
+    stderr contains "installerer: resolved latest version v2.0.0"
     # The workspace-absolute prefix of the install path is dynamic, so the
     # message is pinned by its invariant head and tail.
-    stdout contains "installed rellog to "
-    stdout contains "/.local/bin/rellog"
+    stderr contains "installed rellog to "
+    stderr contains "/.local/bin/rellog"
     file <".local/bin/rellog"> text_equals ```
     #!/bin/sh
     echo rellog latest fixture
@@ -96,12 +98,12 @@ case "pinned install never touches the checksum index" {
 
   assert {
     exit 0
-    stderr empty
+    stdout empty
     not {
-      stdout contains "resolved latest version"
+      stderr contains "resolved latest version"
     }
-    stdout contains "installed rellog to "
-    stdout contains "/.local/bin/rellog"
+    stderr contains "installed rellog to "
+    stderr contains "/.local/bin/rellog"
     file <".local/bin/rellog"> text_equals ```
     #!/bin/sh
     echo rellog pinned fixture
@@ -146,6 +148,7 @@ case "no candidate in the checksum index fails before any tag-specific request" 
 
   assert {
     exit 1
+    stdout empty
     stderr contains "no release asset in checksums.txt"
     not {
       file <".local/bin/rellog"> exists

@@ -19,7 +19,6 @@ Required commands for every generated installer:
 - `od`
 - `tr`
 - `cut`
-- `ls`
 - `sha256sum` or `shasum`
 
 Archive-format-specific commands:

@@ -1,4 +1,24 @@
 /**
+ * Every non-error progress, status, and completion message goes through `log`,
+ * so the installer's public stdout stays empty for a plain install and a caller
+ * can capture it as command output (issue #49). Routing them through one helper
+ * rather than appending `>&2` per call site is what makes that suppressible
+ * later — a `--quiet` would have a single place to silence, while `fail` and the
+ * result of an explicit query option stay unaffected.
+ *
+ * Joining the arguments with `$*` keeps the message a single `printf` operand,
+ * so a message containing a `%` is printed literally rather than read as a
+ * conversion specification.
+ */
+export function renderLog(): string {
+  return `log() {
+  printf '%s\\n' "$*" >&2
+}
+
+`;
+}
+
+/**
  * `$1` is the headline; any further arguments are printed below it as indented
  * detail lines. Callers therefore pass diagnostics as separate arguments rather
  * than embedding newlines in the message, which keeps the indentation of every

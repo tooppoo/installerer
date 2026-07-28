@@ -53,6 +53,8 @@ case "a 63-character checksum is rejected as malformed without downloading the a
 
   assert {
     exit 1
+    # A failed install exposes no stdout; the diagnostic is stderr (issue #49).
+    stdout empty
     stderr contains "malformed checksum for rellog_v1.0.0_linux_x64.tar.gz: expected 64 hexadecimal characters"
     not {
       stderr contains "archive checksum mismatch"
@@ -112,6 +114,8 @@ case "a 64-character checksum containing a non-hex character is rejected as malf
 
   assert {
     exit 1
+    # A failed install exposes no stdout; the diagnostic is stderr (issue #49).
+    stdout empty
     stderr contains "malformed checksum for rellog_v1.0.0_linux_x64.tar.gz: expected 64 hexadecimal characters"
     not {
       stderr contains "archive checksum mismatch"
@@ -164,9 +168,9 @@ case "an uppercase 64-hex checksum is accepted and installs" {
 
   assert {
     exit 0
-    stderr empty
-    stdout contains "installed rellog to "
-    stdout contains "/.local/bin/rellog"
+    stdout empty
+    stderr contains "installed rellog to "
+    stderr contains "/.local/bin/rellog"
     file <".local/bin/rellog"> text_equals ```
     #!/bin/sh
     echo rellog fixture
@@ -223,6 +227,7 @@ case "a well-formed checksum the archive does not match is a mismatch, not malfo
 
   assert {
     exit 1
+    stdout empty
     stderr contains "archive checksum mismatch"
     not {
       stderr contains "malformed checksum"

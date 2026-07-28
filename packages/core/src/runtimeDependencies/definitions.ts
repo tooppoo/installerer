@@ -87,12 +87,6 @@ export const BASE_COMMAND_DEPENDENCIES: RuntimeDependencyDefinition[] = [
     reason: "Encodes URL path segments safely.",
     check: { type: "command", command: "cut" },
   },
-  {
-    id: "ls",
-    label: "ls",
-    reason: "Lists downloaded and extracted files for diagnostics.",
-    check: { type: "command", command: "ls" },
-  },
 ];
 
 /** `archive.format` -> the single external command it requires at runtime. */

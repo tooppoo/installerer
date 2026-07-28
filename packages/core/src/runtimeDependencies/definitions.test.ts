@@ -27,7 +27,6 @@ describe("runtime dependency definitions", () => {
       "od",
       "tr",
       "cut",
-      "ls",
     ]);
   });
 

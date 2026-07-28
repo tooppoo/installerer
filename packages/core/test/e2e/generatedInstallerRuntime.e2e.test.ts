@@ -124,6 +124,16 @@ function failure(headline: string, ...details: string[]): string {
   return [`installerer: ${headline}`, ...details.map((detail) => ` ${detail}`), ""].join("\n");
 }
 
+/**
+ * stderr of one `curl_download` progress line. Composing an expected stderr out
+ * of these is what lets a whole install flow be pinned exactly, so a print that
+ * reappears on either stream has to be declared rather than absorbed by a
+ * substring assertion (issue #49).
+ */
+function requesting(path: string): string {
+  return `installerer: requesting ${server.baseUrl}${path}\n`;
+}
+
 function expectInstalledBinary(installDir: string, name: string, content: string): void {
   const installedPath = join(installDir, name);
   expect(existsSync(installedPath)).toBe(true);
@@ -157,10 +167,10 @@ describe("with-version runtime e2e (tar.gz)", () => {
     const env = createInstallerRunEnv();
     const run = await env.run(testScript(WITH_VERSION_CONFIG));
 
-    expect(run.stderr).toBe("");
+    expect(run.stdout).toBe("");
     expect(run.status).toBe(0);
-    expect(run.stdout).toContain("installerer: resolved latest version v2.0.0");
-    expect(run.stdout).toContain(`installed demo to ${env.defaultInstallDir}/demo`);
+    expect(run.stderr).toContain("installerer: resolved latest version v2.0.0");
+    expect(run.stderr).toContain(`installed demo to ${env.defaultInstallDir}/demo`);
 
     // --install-dir omitted: the default must resolve to $HOME/.local/bin.
     expectInstalledBinary(env.defaultInstallDir, "demo", LATEST_BINARY);
@@ -188,9 +198,9 @@ describe("with-version runtime e2e (tar.gz)", () => {
       args: ["--version", "v1.0.0"],
     });
 
-    expect(run.stderr).toBe("");
+    expect(run.stdout).toBe("");
     expect(run.status).toBe(0);
-    expect(run.stdout).not.toContain("resolved latest version");
+    expect(run.stderr).not.toContain("resolved latest version");
     expectInstalledBinary(env.defaultInstallDir, "demo", PINNED_BINARY);
     expectRequests([
       `/${OWNER}/${REPO}/releases/download/v1.0.0/${CHECKSUM_FILE_NAME}`,
@@ -208,6 +218,7 @@ describe("with-version runtime e2e (tar.gz)", () => {
     const run = await env.run(testScript(WITH_VERSION_CONFIG));
 
     expect(run.status).toBe(1);
+    expect(run.stdout).toBe("");
     expect(run.stderr).toContain("no release asset");
     expectRequests([`/${OWNER}/${REPO}/releases/latest/download/${CHECKSUM_FILE_NAME}`]);
     expect(run.leftoverTmpEntries).toEqual([]);
@@ -223,6 +234,7 @@ describe("with-version runtime e2e (tar.gz)", () => {
     const run = await env.run(testScript(WITH_VERSION_CONFIG));
 
     expect(run.status).toBe(1);
+    expect(run.stdout).toBe("");
     expect(run.stderr).toContain("ambiguous");
     expectRequests([`/${OWNER}/${REPO}/releases/latest/download/${CHECKSUM_FILE_NAME}`]);
     expect(run.leftoverTmpEntries).toEqual([]);
@@ -237,6 +249,7 @@ describe("with-version runtime e2e (tar.gz)", () => {
     const run = await env.run(testScript(WITH_VERSION_CONFIG));
 
     expect(run.status).toBe(1);
+    expect(run.stdout).toBe("");
     expect(run.stderr).toContain("not a valid Git tag");
     expectRequests([`/${OWNER}/${REPO}/releases/latest/download/${CHECKSUM_FILE_NAME}`]);
     expect(run.leftoverTmpEntries).toEqual([]);
@@ -251,6 +264,7 @@ describe("with-version runtime e2e (tar.gz)", () => {
     const run = await env.run(testScript(WITH_VERSION_CONFIG));
 
     expect(run.status).toBe(1);
+    expect(run.stdout).toBe("");
     expect(run.stderr).toContain("not safe as a filename");
     expectRequests([`/${OWNER}/${REPO}/releases/latest/download/${CHECKSUM_FILE_NAME}`]);
     expect(run.leftoverTmpEntries).toEqual([]);
@@ -271,9 +285,9 @@ describe("without-version runtime e2e (zip)", () => {
     const env = createInstallerRunEnv();
     const run = await env.run(testScript(WITHOUT_VERSION_CONFIG));
 
-    expect(run.stderr).toBe("");
+    expect(run.stdout).toBe("");
     expect(run.status).toBe(0);
-    expect(run.stdout).toContain("installerer: install source latest");
+    expect(run.stderr).toContain("installerer: install source latest");
     expectInstalledBinary(env.defaultInstallDir, "demo", LATEST_BINARY);
     expectRequests([
       `/${OWNER}/${REPO}/releases/latest/download/${CHECKSUM_FILE_NAME}`,
@@ -293,7 +307,7 @@ describe("without-version runtime e2e (zip)", () => {
       args: ["--version", "v3.1.4"],
     });
 
-    expect(run.stderr).toBe("");
+    expect(run.stdout).toBe("");
     expect(run.status).toBe(0);
     expectInstalledBinary(env.defaultInstallDir, "demo", PINNED_BINARY);
     expectRequests([
@@ -316,7 +330,7 @@ describe("custom architecture label mapping e2e", () => {
     const env = createInstallerRunEnv();
     const run = await env.run(testScript(CUSTOM_ARCH_LABEL_CONFIG));
 
-    expect(run.stderr).toBe("");
+    expect(run.stdout).toBe("");
     expect(run.status).toBe(0);
     expectInstalledBinary(env.defaultInstallDir, "demo", LATEST_BINARY);
     expectRequests([
@@ -341,7 +355,7 @@ describe("custom architecture label mapping e2e", () => {
       const env = createInstallerRunEnv();
       const run = await env.run(testScript(PER_OS_ARCH_LABEL_CONFIG), { unameOs });
 
-      expect(run.stderr).toBe("");
+      expect(run.stdout).toBe("");
       expect(run.status).toBe(0);
       expectInstalledBinary(env.defaultInstallDir, "demo", LATEST_BINARY);
       expectRequests([
@@ -361,6 +375,7 @@ describe("dispatch and argument handling", () => {
     });
 
     expect(run.status).toBe(1);
+    expect(run.stdout).toBe("");
     expect(run.stderr).toContain("--version latest is ambiguous");
     expectRequests([]);
     expect(run.leftoverTmpEntries).toEqual([]);
@@ -382,7 +397,7 @@ describe("dispatch and argument handling", () => {
       args: ["--version", "release/v1.2.3"],
     });
 
-    expect(run.stderr).toBe("");
+    expect(run.stdout).toBe("");
     expect(run.status).toBe(0);
     expectInstalledBinary(env.defaultInstallDir, "demo", PINNED_BINARY);
     expectRequests([
@@ -410,10 +425,17 @@ describe("failure handling", () => {
     const run = await env.run(testScript(WITH_VERSION_CONFIG), { args: pinArgs });
 
     expect(run.status).toBe(1);
+    expect(run.stdout).toBe("");
     // Exact stderr, not a substring: this is a single-argument `fail` call, so it
     // pins that a failure with no diagnostic details still prints the headline
-    // alone, with no stray indented line below it.
-    expect(run.stderr).toBe(failure("archive checksum mismatch"));
+    // alone, with no stray indented line below it. The download progress lines
+    // are spelled out for the same reason — nothing else may reach stderr on the
+    // way to this failure.
+    expect(run.stderr).toBe(
+      requesting(`/${OWNER}/${REPO}/releases/download/v1.0.0/${CHECKSUM_FILE_NAME}`) +
+        requesting(`/${OWNER}/${REPO}/releases/download/v1.0.0/${assetName}`) +
+        failure("archive checksum mismatch"),
+    );
     expect(run.stderr).not.toContain("failed to extract");
     expect(readFileSync(existing, "utf8")).toBe("existing binary\n");
     expect(run.leftoverTmpEntries).toEqual([]);
@@ -430,6 +452,7 @@ describe("failure handling", () => {
     const run = await env.run(testScript(WITH_VERSION_CONFIG), { args: pinArgs });
 
     expect(run.status).toBe(1);
+    expect(run.stdout).toBe("");
     expect(run.stderr).toContain(`checksum entry not found for ${assetName}`);
     expect(run.stderr).not.toContain("failed to extract");
     // A row that is absent is its own diagnosis, never reported as a malformed
@@ -457,6 +480,7 @@ describe("failure handling", () => {
     const run = await env.run(testScript(WITH_VERSION_CONFIG), { args: pinArgs });
 
     expect(run.status).toBe(1);
+    expect(run.stdout).toBe("");
     // The archive listing is what decides this, so the entry is reported as
     // absent rather than as an extraction that failed (issue #39). Entry
     // uniqueness and type are covered in archiveEntryValidation.e2e.test.ts.
@@ -526,7 +550,7 @@ describe.each(CHECKSUM_BACKENDS)(
       const env = createInstallerRunEnv();
       const run = await env.run(build(WITH_VERSION_CONFIG), { args: pinArgs });
 
-      expect(run.stderr).toBe("");
+      expect(run.stdout).toBe("");
       expect(run.status).toBe(0);
       expectInstalledBinary(env.defaultInstallDir, "demo", PINNED_BINARY);
       expectRequests([checksumRequest, archiveRequest]);
@@ -545,6 +569,7 @@ describe.each(CHECKSUM_BACKENDS)(
       const run = await env.run(build(WITH_VERSION_CONFIG), { args: pinArgs });
 
       expect(run.status).toBe(1);
+      expect(run.stdout).toBe("");
       expect(run.stderr).toContain(
         `malformed checksum for ${assetName}: expected 64 hexadecimal characters`,
       );
@@ -568,6 +593,7 @@ describe.each(CHECKSUM_BACKENDS)(
       const run = await env.run(build(WITH_VERSION_CONFIG), { args: pinArgs });
 
       expect(run.status).toBe(1);
+      expect(run.stdout).toBe("");
       expect(run.stderr).toContain("archive checksum mismatch");
       expect(run.stderr).not.toContain("malformed checksum");
       expect(run.stderr).not.toContain("failed to extract");
@@ -607,6 +633,7 @@ describe.each([
     const run = await env.run(build(WITH_VERSION_CONFIG), { args: ["--version", "v1.0.0"] });
 
     expect(run.status).toBe(1);
+    expect(run.stdout).toBe("");
     expect(run.stderr).toContain("failed to compute archive checksum");
     expect(run.stderr).not.toContain("archive checksum mismatch");
     expect(existsSync(join(env.defaultInstallDir, "demo"))).toBe(false);
@@ -642,6 +669,7 @@ describe("generated runtime binary-path leading-hyphen guard", () => {
       });
 
       expect(run.status).toBe(1);
+      expect(run.stdout).toBe("");
       expect(run.stderr).toContain("must not start with a hyphen");
       expectRequests([]);
       expect(run.leftoverTmpEntries).toEqual([]);
@@ -661,7 +689,7 @@ describe("generated runtime binary-path leading-hyphen guard", () => {
       args: pinArgs,
     });
 
-    expect(run.stderr).toBe("");
+    expect(run.stdout).toBe("");
     expect(run.status).toBe(0);
     expectInstalledBinary(env.defaultInstallDir, "demo", PINNED_BINARY);
     expect(run.leftoverTmpEntries).toEqual([]);
@@ -676,6 +704,7 @@ describe("unsupported target simulation via uname shim", () => {
     const run = await env.run(testScript(WITHOUT_VERSION_CONFIG), { unameOs: "SunOS" });
 
     expect(run.status).toBe(1);
+    expect(run.stdout).toBe("");
     expect(run.stderr).toBe(
       failure(
         "unsupported OS: sunos",
@@ -692,6 +721,7 @@ describe("unsupported target simulation via uname shim", () => {
     const run = await env.run(testScript(WITHOUT_VERSION_CONFIG), { unameArch: "mips" });
 
     expect(run.status).toBe(1);
+    expect(run.stdout).toBe("");
     expect(run.stderr).toBe(
       failure(
         "unsupported architecture: mips",
@@ -713,6 +743,7 @@ describe("unsupported target simulation via uname shim", () => {
     const run = await env.run(testScript(WITHOUT_VERSION_CONFIG), { unameArch: "amd64" });
 
     expect(run.status).toBe(1);
+    expect(run.stdout).toBe("");
     expect(run.stderr).toBe(
       failure(
         "unsupported architecture: amd64",
@@ -735,6 +766,7 @@ describe("unsupported target simulation via uname shim", () => {
     // "darwin/aarch64" (not "darwin/arm64") in the error proves the runtime
     // canonicalized "arm64" to "aarch64" before checking target support.
     expect(run.status).toBe(1);
+    expect(run.stdout).toBe("");
     expect(run.stderr).toBe(
       failure(
         "unsupported target: darwin/aarch64",
@@ -755,6 +787,7 @@ describe("unsupported target simulation via uname shim", () => {
     });
 
     expect(run.status).toBe(1);
+    expect(run.stdout).toBe("");
     expect(run.stderr).toBe(
       failure(
         "unsupported target: darwin/aarch64",
@@ -781,8 +814,264 @@ describe("installed binary permission mode e2e (issue #38)", () => {
     // Prepending `umask 0077` to the piped script (the shebang line that follows becomes a no-op comment) proves the explicit `chmod -- 755` in install_binary() fixes the final mode independent of umask.
     const run = await env.run(`umask 0077\n${testScript(WITHOUT_VERSION_CONFIG)}`);
 
-    expect(run.stderr).toBe("");
+    expect(run.stdout).toBe("");
     expect(run.status).toBe(0);
     expectInstalledBinary(env.defaultInstallDir, "demo", LATEST_BINARY);
   });
+});
+
+/**
+ * A generated installer splits its two streams by purpose (issue #49): stdout
+ * carries only what a caller explicitly asked for, so a plain install leaves it
+ * empty and every progress, status, and completion message goes to stderr.
+ *
+ * The per-flow suites above assert an empty stdout for each case they already
+ * cover; these tests pin the stderr side exactly, which is what keeps a
+ * reintroduced listing or a stray print from passing as "some other line".
+ */
+describe("stdout / stderr separation (issue #49)", () => {
+  const tarArchive = buildArchive("tar.gz", [{ path: "bin/demo", content: LATEST_BINARY }]);
+  const latestAssetName = "demo_v2.0.0_linux_x86_64.tar.gz";
+  const indexRow = (filename: string) => `${"0".repeat(64)}  ${filename}\n`;
+
+  test("a latest install writes nothing to stdout and reports the whole flow on stderr", async () => {
+    server.setLatestRelease(OWNER, REPO, { [CHECKSUM_FILE_NAME]: indexRow(latestAssetName) });
+    server.setTaggedRelease(OWNER, REPO, "v2.0.0", {
+      [CHECKSUM_FILE_NAME]: checksumRow(tarArchive, latestAssetName),
+      [latestAssetName]: tarArchive,
+    });
+
+    const env = createInstallerRunEnv();
+    const run = await env.run(testScript(WITH_VERSION_CONFIG));
+
+    expect(run.status).toBe(0);
+    expect(run.stdout).toBe("");
+    // The full expected stderr, in flow order: request progress, the resolved
+    // version, and the completion message. An exact match is the assertion that
+    // makes the removed temporary-directory, archive-entry, and extracted-
+    // directory listings a regression rather than extra noise.
+    expect(run.stderr).toBe(
+      requesting(`/${OWNER}/${REPO}/releases/latest/download/${CHECKSUM_FILE_NAME}`) +
+        "installerer: resolved latest version v2.0.0\n" +
+        requesting(`/${OWNER}/${REPO}/releases/download/v2.0.0/${CHECKSUM_FILE_NAME}`) +
+        requesting(`/${OWNER}/${REPO}/releases/download/v2.0.0/${latestAssetName}`) +
+        `installed demo to ${env.defaultInstallDir}/demo\n`,
+    );
+  });
+
+  test("a pinned install writes nothing to stdout and reports the whole flow on stderr", async () => {
+    const pinnedAssetName = "demo_v1.0.0_linux_x86_64.tar.gz";
+    const pinnedArchive = buildArchive("tar.gz", [{ path: "bin/demo", content: PINNED_BINARY }]);
+    server.setTaggedRelease(OWNER, REPO, "v1.0.0", {
+      [CHECKSUM_FILE_NAME]: checksumRow(pinnedArchive, pinnedAssetName),
+      [pinnedAssetName]: pinnedArchive,
+    });
+
+    const env = createInstallerRunEnv();
+    const run = await env.run(testScript(WITH_VERSION_CONFIG), { args: ["--version", "v1.0.0"] });
+
+    expect(run.status).toBe(0);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toBe(
+      requesting(`/${OWNER}/${REPO}/releases/download/v1.0.0/${CHECKSUM_FILE_NAME}`) +
+        requesting(`/${OWNER}/${REPO}/releases/download/v1.0.0/${pinnedAssetName}`) +
+        `installed demo to ${env.defaultInstallDir}/demo\n`,
+    );
+  });
+
+  test("an install that fails mid-flow writes nothing to stdout and reports the error on stderr", async () => {
+    // Extraction is reached and fails there, so this covers the deepest point
+    // the install flow used to print from.
+    const archiveWithoutBinary = buildArchive("tar.gz", [
+      { path: "README", content: "no binary here\n" },
+    ]);
+    server.setTaggedRelease(OWNER, REPO, "v1.0.0", {
+      [CHECKSUM_FILE_NAME]: checksumRow(archiveWithoutBinary, "demo_v1.0.0_linux_x86_64.tar.gz"),
+      "demo_v1.0.0_linux_x86_64.tar.gz": archiveWithoutBinary,
+    });
+
+    const env = createInstallerRunEnv();
+    const run = await env.run(testScript(WITH_VERSION_CONFIG), { args: ["--version", "v1.0.0"] });
+
+    expect(run.status).toBe(1);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toBe(
+      requesting(`/${OWNER}/${REPO}/releases/download/v1.0.0/${CHECKSUM_FILE_NAME}`) +
+        requesting(`/${OWNER}/${REPO}/releases/download/v1.0.0/demo_v1.0.0_linux_x86_64.tar.gz`) +
+        failure("archive entry not found: bin/demo"),
+    );
+    // Named explicitly as well as covered by the exact match above: these are
+    // the three listings the install flow no longer prints, and the archive
+    // holds an entry (README) whose name a listing would have exposed.
+    expect(run.stderr).not.toContain("downloaded files:");
+    expect(run.stderr).not.toContain("archive entries:");
+    expect(run.stderr).not.toContain("extracted files:");
+    expect(run.stderr).not.toContain("README");
+  });
+});
+
+/**
+ * Options a user invokes to be shown something put their result on stdout and
+ * keep stderr for diagnostics (issue #49) — the inverse of the install flow.
+ */
+describe("explicit display and query options (issue #49)", () => {
+  test("--help writes the usage text to stdout and nothing to stderr", async () => {
+    const env = createInstallerRunEnv();
+    const run = await env.run(testScript(WITHOUT_VERSION_CONFIG), { args: ["--help"] });
+
+    expect(run.status).toBe(0);
+    expect(run.stderr).toBe("");
+    expect(run.stdout).toContain("usage: ");
+    expect(run.stdout).toContain("--check-requirements    Check whether runtime requirements");
+    expectRequests([]);
+  });
+
+  test("--requirements writes the requirement list to stdout and nothing to stderr", async () => {
+    const env = createInstallerRunEnv();
+    const run = await env.run(testScript(WITHOUT_VERSION_CONFIG), { args: ["--requirements"] });
+
+    expect(run.status).toBe(0);
+    expect(run.stderr).toBe("");
+    expect(run.stdout).toContain("Runtime requirements for this installer:");
+    expect(run.stdout).toContain("- curl: Downloads release files from GitHub release assets.");
+    expectRequests([]);
+  });
+
+  test("--check-requirements writes the check result to stdout and nothing to stderr", async () => {
+    const env = createInstallerRunEnv();
+    const run = await env.run(testScript(WITHOUT_VERSION_CONFIG), {
+      args: ["--check-requirements"],
+    });
+
+    expect(run.status).toBe(0);
+    expect(run.stderr).toBe("");
+    expect(run.stdout).toContain("Checking runtime requirements...");
+    expect(run.stdout).toContain("ok: curl");
+    expect(run.stdout).toContain("All checkable requirements are satisfied.");
+    expectRequests([]);
+  });
+
+  test("a non-zero --check-requirements still writes its result to stdout", async () => {
+    const env = createInstallerRunEnv();
+    const run = await env.run(scriptWithMissingCheckedRequirement(WITHOUT_VERSION_CONFIG), {
+      args: ["--check-requirements"],
+    });
+
+    // The exit status reports the verdict; the result the option was asked for
+    // stays on stdout rather than being demoted to a diagnostic.
+    expect(run.status).not.toBe(0);
+    expect(run.stderr).toBe("");
+    expect(run.stdout).toContain("missing: cut");
+    expect(run.stdout).toContain("Some checkable requirements are missing.");
+    expectRequests([]);
+  });
+});
+
+/**
+ * Rewrites one `--check-requirements` probe to a command name no host provides.
+ * A PATH shim cannot express this: it can add a command, never hide one from
+ * `command -v`. Only the probe is rewritten — the pre-install gate uses
+ * `require_command`, a different construct — so the install flow is untouched.
+ */
+function scriptWithMissingCheckedRequirement(config: unknown): string {
+  const script = testScript(config);
+  const probe = "command -v 'cut' >/dev/null 2>&1";
+  // A second occurrence would mean the gate shares this text, and the rewrite
+  // would silently change what the install flow requires too.
+  expect(script.split(probe).length - 1).toBe(1);
+  return script.replace(probe, "command -v 'installerer-absent-command' >/dev/null 2>&1");
+}
+
+/**
+ * Appends a probe in place of `main "$@"`, so the functions whose stdout is
+ * their return value can be called the way the runtime calls them. The captured
+ * values are written to a file rather than printed, leaving the process's own
+ * stdout free to be asserted empty.
+ */
+function scriptWithInternalDataProbe(config: unknown): string {
+  const script = testScript(config);
+  const invocation = 'main "$@"\n';
+  // A renamed entry point would leave the probe unreachable and the run empty.
+  expect(script.endsWith(invocation)).toBe(true);
+
+  return `${script.slice(0, -invocation.length)}probe_target=$(detect_target)
+probe_status=$?
+probe_label=$(resolve_asset_arch_label linux x86_64)
+printf '%s|%s|%s\\n' "$probe_target" "$probe_label" "$probe_status" > "$HOME/probe.out"
+`;
+}
+
+/**
+ * `detect_target()` and `resolve_asset_arch_label()` are outside the stdout
+ * policy: their stdout is a return value, consumed by the `$(...)` in their
+ * caller (issue #49). What the policy does require is that it stops there —
+ * neither the value nor a diagnostic may reach the process's stdout.
+ */
+describe("internal data output (issue #49)", () => {
+  function readProbe(env: { home: string }): string {
+    return readFileSync(join(env.home, "probe.out"), "utf8");
+  }
+
+  test("command substitution receives the values, and none of them reach the process's stdout", async () => {
+    // CUSTOM_ARCH_LABEL_CONFIG publishes x86_64 as "x64", so the captured label
+    // is the configured one rather than the canonical architecture echoed back.
+    const env = createInstallerRunEnv();
+    const run = await env.run(scriptWithInternalDataProbe(CUSTOM_ARCH_LABEL_CONFIG));
+
+    expect(run.status).toBe(0);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toBe("");
+    expect(readProbe(env)).toBe("linux x86_64|x64|0\n");
+  });
+
+  test("a failing detect_target reports on stderr and leaves the captured value empty", async () => {
+    const env = createInstallerRunEnv();
+    const run = await env.run(scriptWithInternalDataProbe(CUSTOM_ARCH_LABEL_CONFIG), {
+      unameOs: "SunOS",
+    });
+
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toBe(
+      failure(
+        "unsupported OS: sunos",
+        "detected uname: SunOS x86_64",
+        "recognized operating systems: linux, darwin",
+        "configured targets: linux/x86_64",
+      ),
+    );
+    // The diagnostic went to stderr, so the substitution captured nothing: a
+    // caller reading the value never sees a failure message as data.
+    expect(readProbe(env)).toBe("|x64|1\n");
+  });
+});
+
+/**
+ * An option the runtime could not act on produces no result, so stdout stays
+ * empty and the whole diagnostic — including the usage text an unknown option
+ * prints — goes to stderr (issue #49).
+ */
+describe("option error streams (issue #49)", () => {
+  test("an unknown option prints usage and the error to stderr, and nothing to stdout", async () => {
+    const env = createInstallerRunEnv();
+    const run = await env.run(testScript(WITHOUT_VERSION_CONFIG), { args: ["--nope"] });
+
+    expect(run.status).toBe(1);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toContain("usage: ");
+    expect(run.stderr).toEndWith(failure("unknown argument: --nope"));
+    expectRequests([]);
+  });
+
+  test.each(["--version", "--install-dir"])(
+    "%s without a value prints the error to stderr, and nothing to stdout",
+    async (option) => {
+      const env = createInstallerRunEnv();
+      const run = await env.run(testScript(WITHOUT_VERSION_CONFIG), { args: [option] });
+
+      expect(run.status).toBe(1);
+      expect(run.stdout).toBe("");
+      expect(run.stderr).toBe(failure(`${option} requires a value`));
+      expectRequests([]);
+    },
+  );
 });

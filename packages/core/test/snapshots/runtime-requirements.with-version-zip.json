@@ -118,15 +118,6 @@
       }
     },
     {
-      "id": "ls",
-      "label": "ls",
-      "reason": "Lists downloaded and extracted files for diagnostics.",
-      "check": {
-        "type": "command",
-        "command": "ls"
-      }
-    },
-    {
       "id": "unzip",
       "label": "unzip",
       "reason": "Lists and extracts zip archives; listing requires Info-ZIP unzip.",

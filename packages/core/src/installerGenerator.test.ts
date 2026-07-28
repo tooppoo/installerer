@@ -148,7 +148,7 @@ describe("installer generation", () => {
     expect(script).toContain(
       'resolved_version=$(resolve_expected_release_tag "$checksum_index_path" "$prefix" "$suffix") || exit 1',
     );
-    expect(script).toContain("installerer: resolved latest version $resolved_version");
+    expect(script).toContain('log "installerer: resolved latest version $resolved_version"');
     expect(script).not.toContain("read_version_file");
     expect(script).not.toContain("VERSION_FILE_NAME");
 
@@ -187,7 +187,7 @@ describe("installer generation", () => {
     // The archive name is rendered from a versionless template (empty version).
     expect(script).toContain('render_archive_asset_name "" "$os" "$asset_arch_label"');
     // Install source is logged as latest; the resolved release tag is not.
-    expect(script).toContain("installerer: install source latest");
+    expect(script).toContain('log "installerer: install source latest"');
     expect(script).not.toContain("resolved latest version");
     // pinned install still uses the release-tag download path.
     expect(script).toContain(
