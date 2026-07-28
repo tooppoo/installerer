@@ -89,6 +89,16 @@ const STDOUT_WRITING_FUNCTIONS = new Set([
   "render_archive_asset_name_suffix",
 ]);
 
+/**
+ * Blanks out quoted segments so shell syntax can be looked for in what is left.
+ * The generated script never escapes a quote inside a quoted string, so a
+ * non-greedy match to the next quote of the same kind ends where the shell ends
+ * it.
+ */
+function withoutQuotedText(line: string): string {
+  return line.replace(/'[^']*'/g, "''").replace(/"[^"]*"/g, '""');
+}
+
 /** Splits the script into its top-level `name() { ... }` bodies. */
 function topLevelFunctions(script: string): Map<string, string> {
   const functions = new Map<string, string>();
@@ -130,7 +140,11 @@ function assertDiagnosticStreams(script: string): void {
       // redirects nor feeds a pipeline. The generated runtime also uses
       // `printf` as a string operation inside `$(...)` and as a pipeline
       // source, and neither of those leaves the function.
-      if (/^\s*printf\s/.test(line) && !line.includes("|") && !line.includes(">&2")) {
+      //
+      // The `|` and `>` are looked for outside quoted text, so a message that
+      // merely contains one is still scanned rather than silently exempted.
+      const shellSyntax = withoutQuotedText(line);
+      if (/^\s*printf\s/.test(line) && !shellSyntax.includes("|") && !shellSyntax.includes(">")) {
         throw new Error(`Unredirected printf in ${name}(): ${line}`);
       }
     }

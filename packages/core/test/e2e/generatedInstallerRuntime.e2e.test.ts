@@ -1062,6 +1062,9 @@ describe("option error streams (issue #49)", () => {
     expectRequests([]);
   });
 
+  // Exact stderr, so the absence of the usage text is asserted rather than
+  // merely unobserved: an option given without its value is recognized, so it
+  // reports the error alone, unlike the unknown-option case above.
   test.each(["--version", "--install-dir"])(
     "%s without a value prints the error to stderr, and nothing to stdout",
     async (option) => {

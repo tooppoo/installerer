@@ -36,7 +36,7 @@ The generated installer separates stdout from stderr by purpose, so a shell scri
 
 **An explicit display or query option writes its result to stdout.** `--help` prints the usage text, `--requirements` prints the requirement list, and `--check-requirements` prints the check result. `--check-requirements` keeps its result on stdout even when a missing dependency makes it exit non-zero — the exit status carries the verdict, and the result the caller asked for is not demoted to a diagnostic because of it.
 
-**An option error writes nothing to stdout.** The whole diagnostic goes to stderr, including the usage text an unknown option prints.
+**An option error writes nothing to stdout.** The whole diagnostic goes to stderr. An unknown option prints the usage text there before its error; an option given without its value reports the error alone, because the option itself was recognized.
 
 Non-error messages go through a single `log` helper and errors through `fail`, so the two paths stay separately controllable rather than each call site deciding for itself:
 
@@ -47,6 +47,8 @@ log() {
 ```
 
 The temporary directory, the archive entry listing, and the extracted directory are not printed at all. Such a listing is unbounded output that no normal install needs, so it was removed rather than redirected.
+
+See [the generated installer stdout/stderr contract ADR](../adr/20260728T143536Z_generated-installer-stdout-stderr-contract.md) for the rationale, the rejected alternatives, and what a future `--quiet` may and may not suppress.
 
 ### Internal Data Output
 
