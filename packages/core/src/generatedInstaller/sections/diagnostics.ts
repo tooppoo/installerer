@@ -1,14 +1,18 @@
 /**
  * Every non-error progress, status, and completion message goes through `log`,
- * so the installer's public stdout stays empty for a plain install and a caller
- * can capture it as command output (issue #49). Routing them through one helper
- * rather than appending `>&2` per call site is what makes that suppressible
- * later — a `--quiet` would have a single place to silence, while `fail` and the
- * result of an explicit query option stay unaffected.
+ * so a plain install exposes an empty stdout and a caller can read stdout as
+ * command output (issue #49). One helper rather than a `>&2` per call site is
+ * what keeps those messages suppressible together later, while `fail` and the
+ * results of the explicit display and query options stay on their own paths.
  *
- * Joining the arguments with `$*` keeps the message a single `printf` operand,
- * so a message containing a `%` is printed literally rather than read as a
- * conversion specification.
+ * The format string is fixed, so a message containing a `%` is printed
+ * literally instead of being read as a conversion specification.
+ *
+ * Call `log` with a single, already-assembled message. `"$*"` joins on the
+ * first character of `IFS`, and the runtime runs under `IFS=/` inside
+ * `is_valid_git_tag` and `validate_binary_path_in_archive`, so a call passing
+ * several words would be joined with whatever `IFS` holds at that moment rather
+ * than with spaces.
  */
 export function renderLog(): string {
   return `log() {

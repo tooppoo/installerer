@@ -104,8 +104,9 @@ function topLevelFunctions(script: string): Map<string, string> {
 /**
  * A normal install must expose an empty stdout, so every non-error message is
  * routed through `log` and the directory / archive listings are gone (issue
- * #49). The e2e suite proves the resulting streams on a real `sh`; this catches
- * a new print at generation time, on configs no runtime test happens to cover.
+ * #49). The e2e suite is what proves the resulting streams, by running a real
+ * `sh`; this scan only catches a reintroduced `printf` or `ls` at generation
+ * time, on configs no runtime test happens to cover.
  */
 function assertDiagnosticStreams(script: string): void {
   expect(script).toContain(`log() {
@@ -125,10 +126,10 @@ function assertDiagnosticStreams(script: string): void {
       continue;
     }
     for (const line of withoutComments(body).split("\n")) {
-      // Only a `printf` that starts a command and neither redirects nor feeds a
-      // pipeline reaches stdout; the generated runtime also uses `printf` as a
-      // string operation inside `$(...)` and as a pipeline source, and those
-      // never leave the function.
+      // A `printf` reaches stdout only when it starts a command and neither
+      // redirects nor feeds a pipeline. The generated runtime also uses
+      // `printf` as a string operation inside `$(...)` and as a pipeline
+      // source, and neither of those leaves the function.
       if (/^\s*printf\s/.test(line) && !line.includes("|") && !line.includes(">&2")) {
         throw new Error(`Unredirected printf in ${name}(): ${line}`);
       }
