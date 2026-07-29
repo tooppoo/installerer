@@ -82,6 +82,7 @@ describe("assertSafeCommandName", () => {
       id: "malicious",
       label: "malicious",
       reason: "test",
+      stage: "install",
       check: { type: "command", command: "curl; rm -rf ~" },
     };
     expect(() =>

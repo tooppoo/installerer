@@ -1,0 +1,383 @@
+document file {
+  title "Generated installer --dry-run install plan (issue #59)"
+
+  description ```
+  `--dry-run` resolves an install plan from the arguments, the runtime
+  environment, and — only where the archive filename template forces it —
+  remote release information, prints that plan to stdout, and stops. It never
+  downloads an archive, verifies a checksum, extracts anything, or writes to
+  the install directory. See [the runtime
+  guide](../docs/guide/generated-installer-runtime.md#dry-run-and-the-install-plan)
+  and [the ADR](../docs/adr/20260729T184908Z_dry-run-install-plan.md).
+
+  The SUT is the committed snapshot with-version-tar-gz.install.sh, run through
+  the shared `installer` / `installer-source` commands (tooppoo/rellog,
+  binary.pathInArchive bin/rellog, checksums.txt, linux/x86_64 asset label x64).
+  Its `{version}` template is the one shape whose latest install has a release
+  tag to resolve, so it is also the only shape whose dry-run may request
+  anything. `installer-zip` is the versionless counterpart (tooppoo/installerer-demo,
+  bin/demo, SHA256SUMS, asset label x86_64) used where a template without
+  `{version}` is the point.
+
+  `curl` and `uname` are the shared shims, so no network access happens and the
+  target is pinned. The `curl` shim is also the evidence: it appends to
+  `curl.log` before serving anything, so "no request was made" is asserted as
+  that file's absence rather than as an assertion that happens not to look.
+
+  Every case passes an explicit `--install-dir` rather than letting the default
+  resolve under $HOME, because the plan prints the install path and a
+  workspace-absolute default cannot be written down.
+
+  The suite is Linux-only, like generatedInstallerRuntime.repor.
+  ```
+}
+
+document case {
+  title "Network access boundary"
+
+  description ```
+  The whole of stdout is written down for each of the three plan shapes, so a
+  changed, added, reordered, or dropped field is a failure rather than output
+  an assertion happens not to look at. What differs between them is what
+  resolving the plan had to fetch, which is why each case also pins `curl.log`.
+  ```
+}
+
+case "a pinned dry-run resolves the whole plan without any network access" {
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0 --install-dir bin --dry-run
+
+  assert {
+    exit 0
+    stdout text_equals ```
+    Install plan
+
+    release source: pinned
+    requested version: v1.0.0
+    resolved version: v1.0.0
+    target: linux/x86_64
+    asset architecture label: x64
+    archive asset: rellog_v1.0.0_linux_x64.tar.gz
+    checksum index URL: not used
+    checksum URL: https://github.com/tooppoo/rellog/releases/download/v1.0.0/checksums.txt
+    archive URL: https://github.com/tooppoo/rellog/releases/download/v1.0.0/rellog_v1.0.0_linux_x64.tar.gz
+    install path: bin/rellog
+    destination status: absent
+    planned action: create
+    network access during dry-run: none
+    ```
+    # The pinned tag and the detected target are enough to build every URL, so
+    # nothing is requested and there is no diagnostic to report either.
+    stderr empty
+    not {
+      file <"curl.log"> exists
+    }
+  }
+}
+
+case "a versionless latest dry-run resolves no tag and makes no request" {
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer-zip --install-dir bin --dry-run
+
+  assert {
+    exit 0
+    # The release tag is absent by design here, not unavailable: a versionless
+    # archive filename never carries one, so the plan downloads from
+    # latest/download and says so rather than reporting a missing version.
+    stdout text_equals ```
+    Install plan
+
+    release source: latest
+    requested version: none
+    resolved version: not resolved by design
+    target: linux/x86_64
+    asset architecture label: x86_64
+    archive asset: demo_linux_x86_64.zip
+    checksum index URL: not used
+    checksum URL: https://github.com/tooppoo/installerer-demo/releases/latest/download/SHA256SUMS
+    archive URL: https://github.com/tooppoo/installerer-demo/releases/latest/download/demo_linux_x86_64.zip
+    install path: bin/demo
+    destination status: absent
+    planned action: create
+    network access during dry-run: none
+    ```
+    stderr text_equals "installerer: install source latest\n"
+    not {
+      file <"curl.log"> exists
+    }
+  }
+}
+
+case "a {version} latest dry-run fetches the checksum index and nothing else" {
+  # An index-scan row only needs a matching filename; its hash is never checked.
+  write <"served/tooppoo/rellog/releases/latest/download/checksums.txt"> ```
+    0000000000000000000000000000000000000000000000000000000000000000  rellog_v2.0.0_linux_x64.tar.gz
+    ```
+
+  $ mkdir -p tmp
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --install-dir bin --dry-run
+
+  assert {
+    exit 0
+    stdout text_equals ```
+    Install plan
+
+    release source: latest
+    requested version: none
+    resolved version: v2.0.0
+    target: linux/x86_64
+    asset architecture label: x64
+    archive asset: rellog_v2.0.0_linux_x64.tar.gz
+    checksum index URL: https://github.com/tooppoo/rellog/releases/latest/download/checksums.txt
+    checksum URL: https://github.com/tooppoo/rellog/releases/download/v2.0.0/checksums.txt
+    archive URL: https://github.com/tooppoo/rellog/releases/download/v2.0.0/rellog_v2.0.0_linux_x64.tar.gz
+    install path: bin/rellog
+    destination status: absent
+    planned action: create
+    network access during dry-run: checksum-index-only
+    ```
+    stderr text_equals ```
+    installerer: requesting https://github.com/tooppoo/rellog/releases/latest/download/checksums.txt
+    installerer: resolved latest version v2.0.0
+    ```
+    # Exact, so the two tag-specific URLs the plan printed are asserted to have
+    # been built without being requested.
+    file <"curl.log"> text_equals "https://github.com/tooppoo/rellog/releases/latest/download/checksums.txt\n"
+  }
+
+  # The index fetch needs a temporary workspace; a dry-run that used one still
+  # leaves none behind.
+  $ ls -A tmp
+
+  assert {
+    exit 0
+    stdout empty
+  }
+}
+
+document case {
+  title "Install destination"
+
+  description ```
+  A dry-run observes the install target's current state and reports what an
+  install would do to it, without changing it. Only an absent path or a regular
+  file may be written over; every other type is rejected, and the exit status
+  is what carries that verdict.
+  ```
+}
+
+case "an existing regular file is planned as a replace and left untouched" {
+  write <"bin/rellog"> ```
+    #!/bin/sh
+    echo installed by something else
+    ```
+
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0 --install-dir bin --dry-run
+
+  assert {
+    exit 0
+    stdout contains "destination status: regular-file"
+    stdout contains "planned action: replace"
+    stderr empty
+    file <"bin/rellog"> text_equals ```
+    #!/bin/sh
+    echo installed by something else
+    ```
+  }
+}
+
+case "an existing symlink is rejected, and the plan is still written to stdout" {
+  # A dangling link: `[ -e ]` is false for it, so a check that tested existence
+  # before type would report this as absent and plan a create.
+  $ mkdir -p bin
+  $ ln -s /installerer-nonexistent bin/rellog
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0 --install-dir bin --dry-run
+
+  assert {
+    # The exit status carries the verdict; the plan the caller asked for stays
+    # on stdout rather than being demoted to a diagnostic.
+    exit 1
+    stdout contains "destination status: symlink"
+    stdout contains "planned action: reject"
+    stderr text_equals ```
+    installerer: install target is not a regular file: bin/rellog
+     destination status: symlink
+     an install would have to replace it, which is refused
+    ```
+  }
+
+  # Rejecting it did not remove it either.
+  $ readlink bin/rellog
+
+  assert {
+    exit 0
+    stdout text_equals "/installerer-nonexistent\n"
+  }
+}
+
+case "an existing directory is rejected" {
+  $ mkdir -p bin/rellog
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0 --install-dir bin --dry-run
+
+  assert {
+    exit 1
+    stdout contains "destination status: directory"
+    stdout contains "planned action: reject"
+    stderr contains "installerer: install target is not a regular file: bin/rellog"
+    dir <"bin/rellog"> exists
+  }
+}
+
+case "a dry-run into an absent install directory creates nothing" {
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0 --install-dir absent-dir --dry-run
+
+  assert {
+    exit 0
+    stdout contains "install path: absent-dir/rellog"
+    stdout contains "destination status: absent"
+    stdout contains "planned action: create"
+    not {
+      dir <"absent-dir"> exists
+    }
+  }
+}
+
+document case {
+  title "Validation and runtime dependencies"
+
+  description ```
+  A dry-run runs the pre-install checks it can, and only those: an argument or
+  environment it could not resolve a plan from fails with no plan printed,
+  while a command only the install itself would run is not required at all.
+  ```
+}
+
+case "an unsupported target is rejected before any plan is printed" {
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" FAKE_UNAME_S=SunOS installer --install-dir bin --dry-run
+
+  assert {
+    exit 1
+    stdout empty
+    stderr contains "installerer: unsupported OS: sunos"
+    not {
+      file <"curl.log"> exists
+    }
+  }
+}
+
+case "an unsafe --version is rejected before any plan is printed" {
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version "../evil" --install-dir bin --dry-run
+
+  assert {
+    exit 1
+    stdout empty
+    stderr text_equals "installerer: --version must be a valid Git tag and must not be latest\n"
+    not {
+      file <"curl.log"> exists
+    }
+  }
+}
+
+case "--dry-run is refused together with --requirements" {
+  $ HOME="$PWD" installer --dry-run --requirements
+
+  assert {
+    exit 1
+    stdout empty
+    stderr text_equals "installerer: --requirements/--check-requirements must not be combined with --version/--install-dir/--dry-run\n"
+  }
+}
+
+case "a missing archive extraction command does not stop a dry-run" {
+  # `command -v` cannot be made to fail through PATH: a shim can add a command,
+  # never hide one. Rewriting the probe to a name no host provides is what
+  # reaches the missing-dependency path. Only `tar` is rewritten, so every
+  # command a dry-run itself runs is still present.
+  #
+  # The redirection is left out of the sed expression: an action line's `>` is
+  # read as a redirection wherever it appears, so an expression carrying one
+  # would be cut apart before sed saw it.
+  $ installer-source > original.sh
+  $ sed "s|require_command 'tar'|require_command 'installerer-absent-tar'|" original.sh > patched.sh
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" sh patched.sh --version v1.0.0 --install-dir bin --dry-run
+
+  assert {
+    exit 0
+    stdout contains "archive asset: rellog_v1.0.0_linux_x64.tar.gz"
+    stderr empty
+  }
+
+  # The same installer still refuses the actual install, so the tolerance is
+  # scoped to what a dry-run performs rather than to dropping the gate.
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" sh patched.sh --version v1.0.0 --install-dir bin
+
+  assert {
+    exit 1
+    stdout empty
+    stderr text_equals "installerer: installerer-absent-tar is required\n"
+  }
+}
+
+document case {
+  title "Plan resolution is shared with the install"
+
+  description ```
+  A dry-run is only worth reading if it describes the install that would
+  follow. The two are run back to back against the same fixtures, and the URLs
+  and install path the plan named are the ones the install then requests and
+  writes.
+  ```
+}
+
+case "the install requests exactly the URLs its dry-run printed" {
+  write <"payload/bin/rellog"> ```
+    #!/bin/sh
+    echo rellog fixture
+    ```
+  write <"served/tooppoo/rellog/releases/latest/download/checksums.txt"> ```
+    0000000000000000000000000000000000000000000000000000000000000000  rellog_v2.0.0_linux_x64.tar.gz
+    ```
+
+  $ mkdir -p served/tooppoo/rellog/releases/download/v2.0.0 tmp
+  $ (cd payload && tar -czf ../served/tooppoo/rellog/releases/download/v2.0.0/rellog_v2.0.0_linux_x64.tar.gz bin/rellog)
+  $ (cd served/tooppoo/rellog/releases/download/v2.0.0 && sha256sum rellog_v2.0.0_linux_x64.tar.gz > checksums.txt)
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --install-dir bin --dry-run
+
+  assert {
+    exit 0
+    stdout contains "checksum URL: https://github.com/tooppoo/rellog/releases/download/v2.0.0/checksums.txt"
+    stdout contains "archive URL: https://github.com/tooppoo/rellog/releases/download/v2.0.0/rellog_v2.0.0_linux_x64.tar.gz"
+    stdout contains "install path: bin/rellog"
+    stdout contains "planned action: create"
+    not {
+      file <"bin/rellog"> exists
+    }
+  }
+
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --install-dir bin
+
+  assert {
+    exit 0
+    stdout empty
+    stderr text_equals ```
+    installerer: requesting https://github.com/tooppoo/rellog/releases/latest/download/checksums.txt
+    installerer: resolved latest version v2.0.0
+    installerer: requesting https://github.com/tooppoo/rellog/releases/download/v2.0.0/checksums.txt
+    installerer: requesting https://github.com/tooppoo/rellog/releases/download/v2.0.0/rellog_v2.0.0_linux_x64.tar.gz
+    installed rellog to bin/rellog
+    ```
+    file <"bin/rellog"> text_equals ```
+    #!/bin/sh
+    echo rellog fixture
+    ```
+  }
+
+  # The dry-run's index request, then the install's three: the plan named the
+  # two tag-specific URLs before either of them was ever requested.
+  assert {
+    file <"curl.log"> text_equals ```
+    https://github.com/tooppoo/rellog/releases/latest/download/checksums.txt
+    https://github.com/tooppoo/rellog/releases/latest/download/checksums.txt
+    https://github.com/tooppoo/rellog/releases/download/v2.0.0/checksums.txt
+    https://github.com/tooppoo/rellog/releases/download/v2.0.0/rellog_v2.0.0_linux_x64.tar.gz
+    ```
+  }
+}

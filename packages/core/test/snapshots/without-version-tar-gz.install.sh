@@ -45,6 +45,8 @@ main() {
   saw_install_dir=0
   saw_requirements=0
   saw_check_requirements=0
+  saw_dry_run=0
+  tmpdir=
 
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -64,6 +66,10 @@ main() {
         saw_install_dir=1
         shift 2
         ;;
+      --dry-run)
+        saw_dry_run=1
+        shift
+        ;;
       --requirements)
         saw_requirements=1
         shift
@@ -80,8 +86,8 @@ main() {
   done
 
   if [ "$saw_requirements" -eq 1 ] || [ "$saw_check_requirements" -eq 1 ]; then
-    if [ "$saw_version" -eq 1 ] || [ "$saw_install_dir" -eq 1 ]; then
-      fail "--requirements/--check-requirements must not be combined with --version/--install-dir"
+    if [ "$saw_version" -eq 1 ] || [ "$saw_install_dir" -eq 1 ] || [ "$saw_dry_run" -eq 1 ]; then
+      fail "--requirements/--check-requirements must not be combined with --version/--install-dir/--dry-run"
     fi
     [ "$saw_requirements" -eq 0 ] || print_requirements
     if [ "$saw_check_requirements" -eq 1 ]; then
@@ -92,16 +98,29 @@ main() {
   fi
 
   [ "$version" != "latest" ] || fail "--version latest is ambiguous; omit --version for latest install"
+  if [ -n "$version" ]; then
+    release_source=pinned
+  else
+    release_source=latest
+  fi
   INSTALL_DIR=$(resolve_install_dir "$install_dir_raw")
   [ -n "$INSTALL_DIR" ] || fail "install directory must not be empty"
   validate_binary_path_in_archive "$BINARY_PATH_IN_ARCHIVE"
-  check_runtime_dependencies
-
-  if [ -n "$version" ]; then
-    install_pin "$version"
+  if [ "$saw_dry_run" -eq 1 ]; then
+    check_plan_dependencies
   else
-    install_latest
+    check_runtime_dependencies
   fi
+
+  resolve_install_plan "$version"
+
+  if [ "$saw_dry_run" -eq 1 ]; then
+    print_install_plan
+    validate_install_plan
+    exit 0
+  fi
+
+  execute_install_plan
 }
 
 fail() {
@@ -118,7 +137,7 @@ log() {
 }
 
 usage() {
-  printf '%s\n' "usage: $0 [--version <version>] [--install-dir <dir>]"
+  printf '%s\n' "usage: $0 [--version <version>] [--install-dir <dir>] [--dry-run]"
   printf '%s\n' "       $0 --requirements [--check-requirements]"
   printf '%s\n' "       $0 --check-requirements"
   printf '%s\n' "       $0 --help"
@@ -126,6 +145,7 @@ usage() {
   printf '%s\n' 'options:'
   printf '%s\n' '  --version <version>     Install a specific release tag instead of latest.'
   printf '%s\n' '  --install-dir <dir>     Install into <dir> instead of the default install directory.'
+  printf '%s\n' '  --dry-run               Print the install plan and exit without installing anything.'
   printf '%s\n' '  --requirements          Print the runtime requirements for this installer.'
   printf '%s\n' '  --check-requirements    Check whether runtime requirements are satisfied.'
   printf '%s\n' '  --help                  Show this help message.'
@@ -152,8 +172,8 @@ print_requirements() {
   printf '%s\n' '- mv: Installs the binary atomically.'
   printf '%s\n' '- chmod: Makes the installed binary executable.'
   printf '%s\n' '- curl: Downloads release files from GitHub release assets.'
-  printf '%s\n' '- awk: Encodes URL path segments, looks up checksum entries, and scans the archive listing.'
-  printf '%s\n' '- grep: Validates archive filenames.'
+  printf '%s\n' '- awk: Looks up checksum entries and scans the archive listing.'
+  printf '%s\n' '- grep: Validates archive filenames and release tags.'
   printf '%s\n' '- od: Encodes URL path segments safely.'
   printf '%s\n' '- tr: Encodes URL path segments, canonicalizes OS names, and normalizes expected checksums to lowercase.'
   printf '%s\n' '- cut: Encodes URL path segments safely.'
@@ -279,6 +299,14 @@ check_requirements() {
 
 require_command() {
   command -v "$1" >/dev/null 2>&1 || fail "$1 is required"
+}
+
+check_plan_dependencies() {
+  require_command 'uname'
+  require_command 'grep'
+  require_command 'od'
+  require_command 'tr'
+  require_command 'cut'
 }
 
 check_runtime_dependencies() {
@@ -748,6 +776,17 @@ cleanup_on_signal() {
   exit 1
 }
 
+setup_workspace() {
+  [ -z "${tmpdir:-}" ] || return 0
+  trap cleanup EXIT
+  trap cleanup_on_signal HUP INT TERM
+  tmpdir=$(mktemp -d) || fail "failed to create temporary directory"
+  archive_path="$tmpdir/archive"
+  checksum_path="$tmpdir/checksums"
+  listing_path="$tmpdir/listing"
+  extract_dir="$tmpdir/extract"
+}
+
 install_binary() {
   mkdir -p -- "$INSTALL_DIR" || fail "failed to create install directory: $INSTALL_DIR"
 
@@ -762,75 +801,112 @@ install_binary() {
   chmod -- 755 "$install_tmp" \
     || fail "failed to set binary mode"
 
-  mv -- "$install_tmp" "$INSTALL_DIR/$BINARY_NAME" \
+  mv -- "$install_tmp" "$install_path" \
     || fail "failed to place binary in install directory"
 
   install_tmp=
 }
 
-download_and_install() {
-  archive_url=$1
-  checksum_url=$2
-  archive_asset_name=$3
+inspect_destination() {
+  if [ -L "$install_path" ]; then
+    destination_status=symlink
+  elif [ ! -e "$install_path" ]; then
+    destination_status=absent
+  elif [ -d "$install_path" ]; then
+    destination_status=directory
+  elif [ -f "$install_path" ]; then
+    destination_status=regular-file
+  else
+    destination_status=other
+  fi
+
+  case "$destination_status" in
+    absent) planned_action=create ;;
+    regular-file) planned_action=replace ;;
+    *) planned_action=reject ;;
+  esac
+}
+
+resolve_install_plan() {
+  requested_version=$1
+  install_path="$INSTALL_DIR/$BINARY_NAME"
+
+  if [ "$release_source" = pinned ]; then
+    is_valid_git_tag "$requested_version" || fail "--version must be a valid Git tag and must not be latest"
+  fi
+
+  target=$(detect_target) || exit 1
+  set -- $target
+  os=$1
+  arch=$2
+  asset_arch_label=$(resolve_asset_arch_label "$os" "$arch") || exit 1
+
+  owner_path=$(url_encode_segment "$OWNER")
+  repo_path=$(url_encode_segment "$REPO")
+  checksum_index_url=
+  network_access=none
+  if [ "$release_source" = pinned ]; then
+    resolved_version=$requested_version
+  else
+    resolved_version=
+    log "installerer: install source latest"
+  fi
+
+  archive_asset_name=$(render_archive_asset_name "$resolved_version" "$os" "$asset_arch_label")
+  validate_archive_asset_name "$archive_asset_name"
+
+  archive_path_segment=$(url_encode_segment "$archive_asset_name")
+  checksum_path_segment=$(url_encode_segment "$CHECKSUM_FILE_NAME")
+  if [ -n "$resolved_version" ]; then
+    version_path=$(url_encode_segment "$resolved_version")
+    archive_url="https://github.com/$owner_path/$repo_path/releases/download/$version_path/$archive_path_segment"
+    checksum_url="https://github.com/$owner_path/$repo_path/releases/download/$version_path/$checksum_path_segment"
+  else
+    archive_url="https://github.com/$owner_path/$repo_path/releases/latest/download/$archive_path_segment"
+    checksum_url="https://github.com/$owner_path/$repo_path/releases/latest/download/$checksum_path_segment"
+  fi
+
+  inspect_destination
+}
+
+validate_install_plan() {
+  [ "$planned_action" = reject ] || return 0
+  fail "install target is not a regular file: $install_path" \
+    "destination status: $destination_status" \
+    "an install would have to replace it, which is refused"
+}
+
+print_install_plan() {
+  printf '%s\n' "Install plan"
+  printf '\n'
+  printf '%s\n' "release source: $release_source"
+  printf '%s\n' "requested version: ${requested_version:-none}"
+  if [ -n "$resolved_version" ]; then
+    printf '%s\n' "resolved version: $resolved_version"
+  else
+    printf '%s\n' "resolved version: not resolved by design"
+  fi
+  printf '%s\n' "target: $os/$arch"
+  printf '%s\n' "asset architecture label: $asset_arch_label"
+  printf '%s\n' "archive asset: $archive_asset_name"
+  printf '%s\n' "checksum index URL: ${checksum_index_url:-not used}"
+  printf '%s\n' "checksum URL: $checksum_url"
+  printf '%s\n' "archive URL: $archive_url"
+  printf '%s\n' "install path: $install_path"
+  printf '%s\n' "destination status: $destination_status"
+  printf '%s\n' "planned action: $planned_action"
+  printf '%s\n' "network access during dry-run: $network_access"
+}
+
+execute_install_plan() {
+  setup_workspace
   curl_download "$checksum_url" "$checksum_path" "checksum file"
   resolve_expected_checksum
   curl_download "$archive_url" "$archive_path" "archive"
   verify_sha256
   extract_archive
   install_binary
-  log "installed $BINARY_NAME to $INSTALL_DIR/$BINARY_NAME"
-}
-
-install_latest() {
-  target=$(detect_target) || exit 1
-  set -- $target
-  os=$1
-  arch=$2
-  asset_arch_label=$(resolve_asset_arch_label "$os" "$arch") || exit 1
-  trap cleanup EXIT
-  trap cleanup_on_signal HUP INT TERM
-  tmpdir=$(mktemp -d) || fail "failed to create temporary directory"
-  archive_path="$tmpdir/archive"
-  checksum_path="$tmpdir/checksums"
-  listing_path="$tmpdir/listing"
-  extract_dir="$tmpdir/extract"
-  log "installerer: install source latest"
-  archive_asset_name=$(render_archive_asset_name "" "$os" "$asset_arch_label")
-  validate_archive_asset_name "$archive_asset_name"
-  owner_path=$(url_encode_segment "$OWNER")
-  repo_path=$(url_encode_segment "$REPO")
-  archive_path_segment=$(url_encode_segment "$archive_asset_name")
-  checksum_path_segment=$(url_encode_segment "$CHECKSUM_FILE_NAME")
-  archive_url="https://github.com/$owner_path/$repo_path/releases/latest/download/$archive_path_segment"
-  checksum_url="https://github.com/$owner_path/$repo_path/releases/latest/download/$checksum_path_segment"
-  download_and_install "$archive_url" "$checksum_url" "$archive_asset_name"
-}
-
-install_pin() {
-  pinned_version=$1
-  is_valid_git_tag "$pinned_version" || fail "--version must be a valid Git tag and must not be latest"
-  target=$(detect_target) || exit 1
-  set -- $target
-  os=$1
-  arch=$2
-  asset_arch_label=$(resolve_asset_arch_label "$os" "$arch") || exit 1
-  trap cleanup EXIT
-  trap cleanup_on_signal HUP INT TERM
-  tmpdir=$(mktemp -d) || fail "failed to create temporary directory"
-  archive_path="$tmpdir/archive"
-  checksum_path="$tmpdir/checksums"
-  listing_path="$tmpdir/listing"
-  extract_dir="$tmpdir/extract"
-  archive_asset_name=$(render_archive_asset_name "$pinned_version" "$os" "$asset_arch_label")
-  validate_archive_asset_name "$archive_asset_name"
-  owner_path=$(url_encode_segment "$OWNER")
-  repo_path=$(url_encode_segment "$REPO")
-  version_path=$(url_encode_segment "$pinned_version")
-  archive_path_segment=$(url_encode_segment "$archive_asset_name")
-  checksum_path_segment=$(url_encode_segment "$CHECKSUM_FILE_NAME")
-  archive_url="https://github.com/$owner_path/$repo_path/releases/download/$version_path/$archive_path_segment"
-  checksum_url="https://github.com/$owner_path/$repo_path/releases/download/$version_path/$checksum_path_segment"
-  download_and_install "$archive_url" "$checksum_url" "$archive_asset_name"
+  log "installed $BINARY_NAME to $install_path"
 }
 
 main "$@"

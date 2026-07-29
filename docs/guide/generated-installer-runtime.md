@@ -13,6 +13,7 @@ The generated installer accepts:
 ```text
 --version <version>
 --install-dir <dir>
+--dry-run
 --requirements
 --check-requirements
 --help
@@ -26,7 +27,7 @@ If `--install-dir` is omitted, the generated script uses `defaults.installDir` f
 
 JSON config intentionally has no `defaults.version` field.
 
-`--version` and `--install-dir` are **install options**; `--requirements` and `--check-requirements` are **test options** — see [Runtime Requirements Introspection](#runtime-requirements-introspection) below for their behavior and the rule against mixing the two groups.
+`--version`, `--install-dir`, and `--dry-run` are **install options**; `--requirements` and `--check-requirements` are **test options** — see [Runtime Requirements Introspection](#runtime-requirements-introspection) below for their behavior and the rule against mixing the two groups. `--dry-run` is a terminal modifier of the install flow rather than a separate mode: it resolves the same plan an install would, and stops before executing it (see [Dry Run And The Install Plan](#dry-run-and-the-install-plan)).
 
 ## Output Streams
 
@@ -34,7 +35,7 @@ The generated installer separates stdout from stderr by purpose, so a shell scri
 
 **A normal install exposes an empty stdout.** On success and on failure alike, everything the install has to say goes to stderr: download progress, the resolved version, the install source, the completion message, warnings, and errors. A caller may therefore capture stdout and read anything that appears there as the result of a display or query option, never as install chatter.
 
-**An explicit display or query option writes its result to stdout.** `--help` prints the usage text, `--requirements` prints the requirement list, and `--check-requirements` prints the check result. `--check-requirements` keeps its result on stdout even when a missing dependency makes it exit non-zero — the exit status carries the verdict, and the result the caller asked for is not demoted to a diagnostic because of it.
+**An explicit display or query option writes its result to stdout.** `--help` prints the usage text, `--requirements` prints the requirement list, `--check-requirements` prints the check result, and `--dry-run` prints the install plan. `--check-requirements` and `--dry-run` keep their result on stdout even when they exit non-zero — the exit status carries the verdict, and the result the caller asked for is not demoted to a diagnostic because of it.
 
 **An option error writes nothing to stdout.** The whole diagnostic goes to stderr. An unknown option prints the usage text there before its error; an option given without its value reports the error alone, because the option itself was recognized.
 
@@ -56,9 +57,24 @@ Shell functions whose stdout is their return value are outside this policy. `det
 
 That stdout is consumed by the calling command substitution and never reaches the invoking process. A function that has both a value and a diagnostic to emit writes only the value to stdout and sends the diagnostic to stderr, so a diagnostic can never be captured as data.
 
+## Install Flow
+
+An install is resolved before it is performed. The runtime separates the two into four steps, and `main` runs the first three for every install:
+
+```text
+resolve_install_plan   # release source, release tag, target, asset name, URLs, destination state
+validate_install_plan  # the install destination policy verdict
+print_install_plan     # the plan, to stdout (--dry-run only)
+execute_install_plan   # download, verify, extract, place
+```
+
+`resolve_install_plan` decides everything an install is determined by and performs none of it. Whether the release comes from `--version` or from the latest release is a branch inside it, not a separate function — so a latest install and a pinned install share the target detection, the archive filename rendering, the URL construction, and the destination inspection rather than each implementing them.
+
+That sharing is what [Dry Run And The Install Plan](#dry-run-and-the-install-plan) below rests on: `--dry-run` stops after the first three steps, and the plan it prints is the plan an install would carry out.
+
 ## Target Detection And Architecture Label Resolution
 
-Both `install_latest` and `install_pin` call `detect_target()` first, then resolve the asset architecture label before rendering the archive asset name. This is two distinct stages, not one (issue #76):
+`resolve_install_plan` calls `detect_target()` first, then resolves the asset architecture label before rendering the archive asset name. This is two distinct stages, not one (issue #76):
 
 ```text
 raw runtime OS/architecture (uname -s / uname -m)
@@ -136,22 +152,80 @@ The case values shown above are the default mapping — each canonical architect
 
 ## Version Resolution
 
-`main` dispatches on the presence of `--version`:
+`main` sets the release source from the presence of `--version`:
 
-- omitted → `install_latest`
-- `--version <version>` → `install_pin`
+- omitted → `latest`
+- `--version <version>` → `pinned`
 - `--version latest` → rejected, matching the exact lowercase string `latest` only
 
-Both `install_latest` and `install_pin` validate the version as a Git tag name inside the runtime, using a helper that mirrors checking `refs/tags/<version>` as a Git refname. The generated script does not depend on the `git` command. Empty values, `latest`, whitespace, control characters, and other refname-invalid values are rejected as unsafe version strings.
+A pinned release source validates the version as a Git tag name inside the runtime, using a helper that mirrors checking `refs/tags/<version>` as a Git refname. The generated script does not depend on the `git` command. Empty values, `latest`, whitespace, control characters, and other refname-invalid values are rejected as unsafe version strings.
 
-What `install_latest` resolves for each template shape — the checksum-index scan for a `{version}` template, and the direct `latest/download` fetches for a versionless template — is defined in [the latest install semantics](./install-semantics.md#latest-install-semantics). The notes below cover only the runtime implementation of that semantics:
+What a latest release source resolves for each template shape — the checksum-index scan for a `{version}` template, and the direct `latest/download` fetches for a versionless template — is defined in [the latest install semantics](./install-semantics.md#latest-install-semantics). The notes below cover only the runtime implementation of that semantics:
 
 - The checksum-index scan reads the index's filename column as an exact whitespace-delimited field, using the same field parsing as checksum lookup.
 - The resolved version is logged before the tag-specific download. A versionless template's latest install logs the install source as `latest` and logs no resolved version.
-- `install_pin` never performs the checksum-index scan.
+- A pinned release source never performs the checksum-index scan.
 - The release tag version is used two ways, which are kept distinct: it is percent-encoded as a URL path segment for the GitHub Release URL, and it is expanded raw (not URL-encoded) into the `{version}` placeholder of the archive filename template. The expanded archive filename is then re-validated, so a Git-tag-valid version producing an unsafe archive filename (for example a tag containing `/`) is rejected.
 
-`install_pin` behaves the same regardless of `{version}` presence: the `--version` value is validated as a Git tag name, percent-encoded as a URL path segment, and used in the `/releases/download/<encoded version>/<asset>` URL.
+A pinned install behaves the same regardless of `{version}` presence: the `--version` value is validated as a Git tag name, percent-encoded as a URL path segment, and used in the `/releases/download/<encoded version>/<asset>` URL.
+
+## Dry Run And The Install Plan
+
+`--dry-run` resolves the install plan, prints it to stdout, and exits without installing anything. It combines with `--version` and `--install-dir`, and is refused together with `--requirements` / `--check-requirements`.
+
+The plan it prints is the plan an install would carry out, because both run the same `resolve_install_plan` (see [Install Flow](#install-flow) above). Its fields are:
+
+```text
+Install plan
+
+release source: latest | pinned
+requested version: <version> | none
+resolved version: <version> | not resolved by design
+target: <canonical-os>/<canonical-arch>
+asset architecture label: <label>
+archive asset: <asset-name>
+checksum index URL: <url> | not used
+checksum URL: <url>
+archive URL: <url>
+install path: <resolved-path>
+destination status: absent | regular-file | symlink | directory | other
+planned action: create | replace | reject
+network access during dry-run: none | checksum-index-only
+```
+
+The field order is deterministic and every field is always printed, but the output is human-readable text, not a stable machine-readable API — it may change without a deprecation cycle. [Issue #60](https://github.com/tooppoo/installerer/issues/60) owns machine-readable URL output.
+
+`resolved version: not resolved by design` means the configured `archive.nameTemplate` has no `{version}`, so a latest install downloads from `latest/download` without ever learning the release tag. It is a statement about the template, not about a lookup that failed: a latest install that does need a tag and cannot resolve one fails instead of printing a plan.
+
+### Network Access
+
+A dry-run performs the same remote reads its release source and template shape require of plan resolution, and no others. The three cases follow directly from [the network access boundary](./install-semantics.md#network-access-boundary):
+
+- **Pinned** — no request. The tag came from `--version`, so every URL is built from config and arguments.
+- **Versionless template, latest** — no request. The URLs are `latest/download` URLs and no tag is involved.
+- **`{version}` template, latest** — the checksum index is fetched, and only the checksum index. The tag-specific archive and checksum URLs are built from the resolved tag and are not requested.
+
+### Side Effects
+
+A dry-run does not create or modify the install directory, does not create, overwrite, or delete the install target, downloads no archive or verification checksum file, verifies no checksum, extracts nothing, copies or moves no binary, and runs no post-install processing.
+
+The `{version}` template's latest dry-run creates a temporary directory for the checksum-index fetch. It is removed on normal and abnormal exit alike, by the same `cleanup` trap an install uses.
+
+### Runtime Dependencies
+
+A dry-run checks only the commands it will actually run. Each dependency declares the earliest stage that invokes it, and `--dry-run` gates on the stages plan resolution reaches — so a missing `tar`, `unzip`, `sha256sum`, `cp`, `mv`, `chmod`, or `mkdir` does not stop it. A `{version}` template's latest dry-run additionally requires the commands the checksum-index fetch and scan need.
+
+### Validation And Exit Status
+
+A dry-run runs every pre-install check that does not require performing the install: option combinations, version validation, target detection, architecture label resolution, archive asset name validation, install directory resolution, latest version resolution, and the existing install target policy.
+
+`0` means a complete, executable plan was produced. A non-zero status means it was not — either a check above rejected the install, or a latest release tag could not be resolved. A rejected destination is the one case where the plan is still printed before the failure: the exit status carries the verdict, and the result the caller asked for stays on stdout.
+
+`destination status` and `planned action` follow the existing install target policy: an absent path is a `create`, a regular file is a `replace`, and a symlink, directory, or any other type is a `reject`. The symlink test runs before the existence test, so a dangling symlink is reported as a symlink rather than as an absent path.
+
+Two limits are worth stating plainly. The destination is observed, not held: nothing stops it from changing between the dry-run and the install. Neither is a latest release reserved. A successful dry-run therefore does not guarantee a successful install — it reports what the install would do given the state at the moment it ran.
+
+See [the dry run ADR](../adr/20260729T184908Z_dry-run-install-plan.md) for why plan resolution is shared, why a rejected destination fails only under `--dry-run` while the install still overwrites, and what was rejected along the way. The [dry-run scenarios](../../e2e/dryRun.repor) run every rule above against real `sh`.
 
 ## Runtime Dependencies
 
@@ -160,6 +234,8 @@ The generated script is POSIX `sh`, but it intentionally depends on external com
 See [the runtime dependencies reference](../reference/runtime-dependencies.md) for the generated, authoritative list of required commands — it is derived from `packages/core/src/runtimeDependencies/definitions.ts` (issue #75), the single source of truth also used by the Web UI and by the generated installer's own `--requirements` / `--check-requirements` (below).
 
 `curl` has no fallback in the MVP. If any required command is missing, the generated script stops with a clear error.
+
+Each dependency also declares the earliest stage of a run that invokes it, which is what lets `--dry-run` gate on a subset instead of the whole list — see [its runtime dependencies](#runtime-dependencies-1).
 
 ## Runtime Requirements Introspection
 
@@ -174,7 +250,7 @@ Every generated installer accepts two additional, mutually exclusive-with-instal
 
 `--check-requirements` probes every checkable dependency with `command -v` and reports `ok:`/`missing:` for each, without stopping at the first missing command — it aggregates and reports all of them, then exits `0` if every checkable dependency is present or non-zero otherwise. Non-checkable items (network access, filesystem write permission) are listed under a trailing `Not checked:` section instead of being probed. POSIX `sh` itself is listed as a `Runtime premise:`, not as a checkable command.
 
-Both options are terminal: they run before any install-flow work and never call `install_latest` / `install_pin`. They classify as **test options**, distinct from the **install options** `--version` / `--install-dir`; combining a test option with an install option (e.g. `--version v1.0.0 --requirements`) is rejected. `--requirements --check-requirements` together is allowed and runs both, in that order, with the exit code following `--check-requirements`.
+Both options are terminal: they run before any install-flow work and never resolve an install plan. They classify as **test options**, distinct from the **install options** `--version` / `--install-dir` / `--dry-run`; combining a test option with an install option (e.g. `--version v1.0.0 --requirements`) is rejected. `--requirements --check-requirements` together is allowed and runs both, in that order, with the exit code following `--check-requirements`.
 
 ## URL Generation And Encoding
 
