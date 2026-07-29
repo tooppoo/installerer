@@ -2,10 +2,15 @@
 # Pins target detection to linux/x86_64 so the e2e result does not depend on
 # the host machine. The installer only ever calls `uname -s` and `uname -m`;
 # anything else must fail loudly instead of silently answering.
+#
+# FAKE_UNAME_S / FAKE_UNAME_M let a case simulate a different host, which is
+# the only way to reach the target-detection failure paths from a fixed
+# snapshot. They default to the pinned pair, so a case that does not set them
+# is unaffected.
 set -u
 case "${1:-}" in
-  -s) echo Linux ;;
-  -m) echo x86_64 ;;
+  -s) echo "${FAKE_UNAME_S:-Linux}" ;;
+  -m) echo "${FAKE_UNAME_M:-x86_64}" ;;
   *)
     printf '%s\n' "uname shim: unsupported args: $*" >&2
     exit 64

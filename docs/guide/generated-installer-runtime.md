@@ -48,7 +48,7 @@ log() {
 
 The temporary directory, the archive entry listing, and the extracted directory are not printed at all. Such a listing is unbounded output that no normal install needs, so it was removed rather than redirected.
 
-See [the generated installer stdout/stderr contract ADR](../adr/20260728T143536Z_generated-installer-stdout-stderr-contract.md) for the rationale, the rejected alternatives, and what a future `--quiet` may and may not suppress.
+See [the generated installer stdout/stderr contract ADR](../adr/20260728T143536Z_generated-installer-stdout-stderr-contract.md) for the rationale, the rejected alternatives, and what a future `--quiet` may and may not suppress. The [output stream scenarios](../../e2e/outputStreams.repor) run every rule above against real `sh`, writing down the whole of stderr for an install so that a reintroduced message is a failure rather than output an assertion happens not to look at.
 
 ### Internal Data Output
 

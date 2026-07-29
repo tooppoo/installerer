@@ -1,0 +1,358 @@
+document file {
+  title "Generated installer stdout / stderr separation (issue #49)"
+
+  description ```
+  A generated installer's stdout carries only what the caller explicitly asked
+  for. A normal install must leave it empty on success and on failure alike,
+  with progress, status, completion, and errors on stderr; the display and
+  query options must put their result on stdout; an option error must leave
+  stdout empty. See the [ADR](../docs/adr/20260728T143536Z_generated-installer-stdout-stderr-contract.md).
+
+  The SUT is the committed snapshot with-version-tar-gz.install.sh, run through
+  the shared `installer` / `installer-source` commands (tooppoo/rellog,
+  binary.pathInArchive bin/rellog, checksums.txt, linux/x86_64 asset label x64).
+  `curl` and `uname` are the shared shims, so no network access happens and the
+  target is pinned.
+
+  The install cases pass `--install-dir bin` rather than letting the default
+  resolve under $HOME. The default install dir is workspace-absolute and so
+  cannot be written down, and pinning the whole of stderr is the point of these
+  cases: only an exact match makes a reintroduced print a failure instead of
+  extra output an assertion happens not to look at.
+
+  The suite is Linux-only, like generatedInstallerRuntime.repor: it uses
+  `sha256sum` with no BSD fallback.
+  ```
+}
+
+document case {
+  title "Normal install"
+
+  description ```
+  The whole of stderr is written down for a latest install, a pinned install,
+  and an install that fails partway, against an empty stdout in every case.
+  ```
+}
+
+case "a latest install writes nothing to stdout and reports the whole flow on stderr" {
+  write <"payload/bin/rellog"> ```
+    #!/bin/sh
+    echo rellog latest fixture
+    ```
+  # An index-scan row only needs a matching filename; its hash is never checked.
+  write <"served/tooppoo/rellog/releases/latest/download/checksums.txt"> ```
+    0000000000000000000000000000000000000000000000000000000000000000  rellog_v2.0.0_linux_x64.tar.gz
+    ```
+
+  $ mkdir -p served/tooppoo/rellog/releases/download/v2.0.0 tmp
+  $ (cd payload && tar -czf ../served/tooppoo/rellog/releases/download/v2.0.0/rellog_v2.0.0_linux_x64.tar.gz bin/rellog)
+  $ (cd served/tooppoo/rellog/releases/download/v2.0.0 && sha256sum rellog_v2.0.0_linux_x64.tar.gz > checksums.txt)
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --install-dir bin
+
+  assert {
+    exit 0
+    stdout empty
+    # Flow order: the index request, the resolved tag, the two tag-specific
+    # requests, and the completion message. Nothing else may appear.
+    stderr text_equals ```
+    installerer: requesting https://github.com/tooppoo/rellog/releases/latest/download/checksums.txt
+    installerer: resolved latest version v2.0.0
+    installerer: requesting https://github.com/tooppoo/rellog/releases/download/v2.0.0/checksums.txt
+    installerer: requesting https://github.com/tooppoo/rellog/releases/download/v2.0.0/rellog_v2.0.0_linux_x64.tar.gz
+    installed rellog to bin/rellog
+    ```
+    file <"bin/rellog"> text_equals ```
+    #!/bin/sh
+    echo rellog latest fixture
+    ```
+  }
+
+  $ ls -A tmp
+
+  assert {
+    exit 0
+    stdout empty
+  }
+}
+
+case "a pinned install writes nothing to stdout and reports the whole flow on stderr" {
+  write <"payload/bin/rellog"> ```
+    #!/bin/sh
+    echo rellog pinned fixture
+    ```
+
+  $ mkdir -p served/tooppoo/rellog/releases/download/v1.0.0 tmp
+  $ (cd payload && tar -czf ../served/tooppoo/rellog/releases/download/v1.0.0/rellog_v1.0.0_linux_x64.tar.gz bin/rellog)
+  $ (cd served/tooppoo/rellog/releases/download/v1.0.0 && sha256sum rellog_v1.0.0_linux_x64.tar.gz > checksums.txt)
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0 --install-dir bin
+
+  assert {
+    exit 0
+    stdout empty
+    stderr text_equals ```
+    installerer: requesting https://github.com/tooppoo/rellog/releases/download/v1.0.0/checksums.txt
+    installerer: requesting https://github.com/tooppoo/rellog/releases/download/v1.0.0/rellog_v1.0.0_linux_x64.tar.gz
+    installed rellog to bin/rellog
+    ```
+  }
+}
+
+case "an install that fails mid-flow writes nothing to stdout and reports the error on stderr" {
+  # The archive reaches extraction and fails there, which is the deepest point
+  # the install flow used to print from. Its one entry is named so a
+  # reintroduced listing would have to expose it.
+  write <"payload/README"> "no binary here\n"
+
+  $ mkdir -p served/tooppoo/rellog/releases/download/v1.0.0 tmp
+  $ (cd payload && tar -czf ../served/tooppoo/rellog/releases/download/v1.0.0/rellog_v1.0.0_linux_x64.tar.gz README)
+  $ (cd served/tooppoo/rellog/releases/download/v1.0.0 && sha256sum rellog_v1.0.0_linux_x64.tar.gz > checksums.txt)
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0 --install-dir bin
+
+  assert {
+    exit 1
+    stdout empty
+    stderr text_equals ```
+    installerer: requesting https://github.com/tooppoo/rellog/releases/download/v1.0.0/checksums.txt
+    installerer: requesting https://github.com/tooppoo/rellog/releases/download/v1.0.0/rellog_v1.0.0_linux_x64.tar.gz
+    installerer: archive entry not found: bin/rellog
+    ```
+    # Named as well as covered by the exact match above: these are the three
+    # listings the install flow no longer prints, and the entry name a listing
+    # would have exposed.
+    not {
+      stderr contains "downloaded files:"
+    }
+    not {
+      stderr contains "archive entries:"
+    }
+    not {
+      stderr contains "extracted files:"
+    }
+    not {
+      stderr contains "README"
+    }
+    not {
+      file <"bin/rellog"> exists
+    }
+  }
+
+  $ ls -A tmp
+
+  assert {
+    exit 0
+    stdout empty
+  }
+}
+
+document case {
+  title "Explicit display and query options"
+
+  description ```
+  The inverse of the install flow: an option the user invokes to be shown
+  something puts its result on stdout and leaves stderr for diagnostics.
+  ```
+}
+
+case "--help writes the usage text to stdout and nothing to stderr" {
+  $ HOME="$PWD" installer --help
+
+  assert {
+    exit 0
+    stderr empty
+    stdout contains "usage: "
+    stdout contains "--check-requirements    Check whether runtime requirements are satisfied."
+    not {
+      file <"curl.log"> exists
+    }
+  }
+}
+
+case "--requirements writes the requirement list to stdout and nothing to stderr" {
+  $ HOME="$PWD" installer --requirements
+
+  assert {
+    exit 0
+    stderr empty
+    stdout contains "Runtime requirements for this installer:"
+    stdout contains "- curl: Downloads release files from GitHub release assets."
+    not {
+      file <"curl.log"> exists
+    }
+  }
+}
+
+case "--check-requirements writes the check result to stdout and nothing to stderr" {
+  $ HOME="$PWD" installer --check-requirements
+
+  assert {
+    exit 0
+    stderr empty
+    stdout contains "Checking runtime requirements..."
+    stdout contains "ok: curl"
+    stdout contains "All checkable requirements are satisfied."
+    not {
+      file <"curl.log"> exists
+    }
+  }
+}
+
+case "a non-zero --check-requirements still writes its result to stdout" {
+  # `command -v` cannot be made to fail through PATH: a shim can add a command,
+  # never hide one. Rewriting the probe to a name no host provides is what
+  # reaches the missing-dependency result. Only the probe is rewritten — the
+  # pre-install gate uses `require_command`, a different construct — so the
+  # install flow is untouched.
+  #
+  # The redirection is left out of both the pattern and the check: an action
+  # line's `>` and `2>&1` are read as redirections wherever they appear, so a
+  # sed expression carrying them would be cut apart before sed saw it. The
+  # command name alone is already unique in the snapshot.
+  $ installer-source > original.sh
+  $ sed "s|command -v 'cut'|command -v 'installerer-absent-command'|" original.sh > patched.sh
+  $ grep -c "command -v 'installerer-absent-command'" patched.sh
+
+  assert {
+    exit 0
+    stdout text_equals "1\n"
+  }
+
+  $ HOME="$PWD" sh patched.sh --check-requirements
+
+  assert {
+    # The exit status reports the verdict; the result the option was asked for
+    # stays on stdout rather than being demoted to a diagnostic.
+    exit 1
+    stderr empty
+    stdout contains "missing: cut"
+    stdout contains "Some checkable requirements are missing."
+  }
+}
+
+document case {
+  title "Option errors"
+
+  description ```
+  An option the runtime could not act on produces no result, so stdout stays
+  empty and the whole diagnostic goes to stderr. An unknown option prints the
+  usage text there first; an option given without its value was itself
+  recognized, so it reports the error alone.
+  ```
+}
+
+case "an unknown option prints usage and the error to stderr, and nothing to stdout" {
+  $ HOME="$PWD" installer --nope
+
+  assert {
+    exit 1
+    stdout empty
+    stderr contains "usage: "
+    stderr contains "installerer: unknown argument: --nope"
+    not {
+      file <"curl.log"> exists
+    }
+  }
+}
+
+case "--version without a value prints the error to stderr, and nothing to stdout" {
+  $ HOME="$PWD" installer --version
+
+  assert {
+    exit 1
+    stdout empty
+    # Exact, so the absence of the usage text is asserted rather than merely
+    # unobserved.
+    stderr text_equals "installerer: --version requires a value\n"
+    not {
+      file <"curl.log"> exists
+    }
+  }
+}
+
+case "--install-dir without a value prints the error to stderr, and nothing to stdout" {
+  $ HOME="$PWD" installer --install-dir
+
+  assert {
+    exit 1
+    stdout empty
+    stderr text_equals "installerer: --install-dir requires a value\n"
+    not {
+      file <"curl.log"> exists
+    }
+  }
+}
+
+document case {
+  title "Internal shell function data output"
+
+  description ```
+  `detect_target()` and `resolve_asset_arch_label()` are outside the policy:
+  their stdout is a return value, consumed by the `$(...)` in their caller.
+  What the policy does require is that it stops there — neither the value nor a
+  diagnostic may reach the process's stdout.
+
+  The probe replaces `main "$@"` so those functions can be called the way the
+  runtime calls them, and writes what it captured to a file rather than
+  printing it, leaving the process's own stdout free to be asserted empty.
+  ```
+}
+
+case "command substitution receives the values, and none of them reach the process's stdout" {
+  write <"tools/probe-tail.sh"> ```
+    probe_target=$(detect_target)
+    probe_status=$?
+    probe_label=$(resolve_asset_arch_label linux x86_64)
+    printf '%s|%s|%s\n' "$probe_target" "$probe_label" "$probe_status" > probe.out
+    ```
+
+  $ installer-source > original.sh
+  $ tail -n 1 original.sh
+
+  assert {
+    exit 0
+    # The probe is appended in place of this line, so a renamed entry point
+    # would leave the probe running after a real install instead of instead of
+    # one.
+    stdout text_equals "main \"$@\"\n"
+  }
+
+  $ sed '$d' original.sh > probe.sh
+  $ cat tools/probe-tail.sh >> probe.sh
+  $ sh probe.sh
+
+  assert {
+    exit 0
+    stdout empty
+    stderr empty
+    # x64, not x86_64: the label is the one this config publishes under, so a
+    # captured value echoing the canonical architecture would fail here.
+    file <"probe.out"> text_equals "linux x86_64|x64|0\n"
+  }
+}
+
+case "a failing detect_target reports on stderr and leaves the captured value empty" {
+  write <"tools/probe-tail.sh"> ```
+    probe_target=$(detect_target)
+    probe_status=$?
+    probe_label=$(resolve_asset_arch_label linux x86_64)
+    printf '%s|%s|%s\n' "$probe_target" "$probe_label" "$probe_status" > probe.out
+    ```
+
+  $ installer-source > original.sh
+  $ sed '$d' original.sh > probe.sh
+  $ cat tools/probe-tail.sh >> probe.sh
+  $ FAKE_UNAME_S=SunOS sh probe.sh
+
+  assert {
+    exit 0
+    stdout empty
+    stderr text_equals ```
+    installerer: unsupported OS: sunos
+     detected uname: SunOS x86_64
+     recognized operating systems: linux, darwin
+     configured targets: linux/x86_64, linux/aarch64, darwin/x86_64, darwin/aarch64
+    ```
+    # The diagnostic went to stderr, so the substitution captured nothing: a
+    # caller reading the value never sees a failure message as data.
+    file <"probe.out"> text_equals "|x64|1\n"
+  }
+}
