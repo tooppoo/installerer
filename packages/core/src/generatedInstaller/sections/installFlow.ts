@@ -79,13 +79,13 @@ function latestBody(templateSegments: ArchiveTemplateSegment[]) {
   prefix=$(render_archive_asset_name_prefix "$os" "$asset_arch_label")
   suffix=$(render_archive_asset_name_suffix "$os" "$asset_arch_label")
   resolved_version=$(resolve_expected_release_tag "$checksum_index_path" "$prefix" "$suffix") || exit 1
-  printf '%s\\n' "installerer: resolved latest version $resolved_version"
+  log "installerer: resolved latest version $resolved_version"
   archive_asset_name=$(render_archive_asset_name "$resolved_version" "$os" "$asset_arch_label")
   validate_archive_asset_name "$archive_asset_name"
 ${renderVersionedReleaseUrls("resolved_version")}  download_and_install "$archive_url" "$checksum_url" "$archive_asset_name"`;
   }
 
-  return `${renderTempWorkspace()}  printf '%s\\n' "installerer: install source latest"
+  return `${renderTempWorkspace()}  log "installerer: install source latest"
   archive_asset_name=$(render_archive_asset_name "" "$os" "$asset_arch_label")
   validate_archive_asset_name "$archive_asset_name"
 ${renderOwnerRepoPathEncoding()}${renderLatestReleaseUrls()}  download_and_install "$archive_url" "$checksum_url" "$archive_asset_name"`;

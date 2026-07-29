@@ -28,6 +28,34 @@ JSON config intentionally has no `defaults.version` field.
 
 `--version` and `--install-dir` are **install options**; `--requirements` and `--check-requirements` are **test options** — see [Runtime Requirements Introspection](#runtime-requirements-introspection) below for their behavior and the rule against mixing the two groups.
 
+## Output Streams
+
+The generated installer separates stdout from stderr by purpose, so a shell script or a CI job can consume its output without parsing prose.
+
+**A normal install exposes an empty stdout.** On success and on failure alike, everything the install has to say goes to stderr: download progress, the resolved version, the install source, the completion message, warnings, and errors. A caller may therefore capture stdout and read anything that appears there as the result of a display or query option, never as install chatter.
+
+**An explicit display or query option writes its result to stdout.** `--help` prints the usage text, `--requirements` prints the requirement list, and `--check-requirements` prints the check result. `--check-requirements` keeps its result on stdout even when a missing dependency makes it exit non-zero — the exit status carries the verdict, and the result the caller asked for is not demoted to a diagnostic because of it.
+
+**An option error writes nothing to stdout.** The whole diagnostic goes to stderr. An unknown option prints the usage text there before its error; an option given without its value reports the error alone, because the option itself was recognized.
+
+Non-error messages go through a single `log` helper and errors through `fail`, so the two paths stay separately controllable rather than each call site deciding for itself:
+
+```sh
+log() {
+  printf '%s\n' "$*" >&2
+}
+```
+
+The temporary directory, the archive entry listing, and the extracted directory are not printed at all. Such a listing is unbounded output that no normal install needs, so it was removed rather than redirected.
+
+See [the generated installer stdout/stderr contract ADR](../adr/20260728T143536Z_generated-installer-stdout-stderr-contract.md) for the rationale, the rejected alternatives, and what a future `--quiet` may and may not suppress. The [output stream scenarios](../../e2e/outputStreams.repor) run every rule above against real `sh`, writing down the whole of stderr for an install so that a reintroduced message is a failure rather than output an assertion happens not to look at.
+
+### Internal Data Output
+
+Shell functions whose stdout is their return value are outside this policy. `detect_target()`, `resolve_asset_arch_label()`, `render_archive_asset_name()`, and the other helpers the runtime invokes as `value=$(helper ...)` write their result to stdout, because that is how a POSIX shell function returns a string.
+
+That stdout is consumed by the calling command substitution and never reaches the invoking process. A function that has both a value and a diagnostic to emit writes only the value to stdout and sends the diagnostic to stderr, so a diagnostic can never be captured as data.
+
 ## Target Detection And Architecture Label Resolution
 
 Both `install_latest` and `install_pin` call `detect_target()` first, then resolve the asset architecture label before rendering the archive asset name. This is two distinct stages, not one (issue #76):

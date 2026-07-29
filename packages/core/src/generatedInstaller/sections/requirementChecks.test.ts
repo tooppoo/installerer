@@ -41,7 +41,6 @@ const ALL_COMMANDS = [
   "od",
   "tr",
   "cut",
-  "ls",
   "tar",
   "unzip",
   "sha256sum",

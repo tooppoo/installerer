@@ -19,6 +19,7 @@ export function assertGeneratedInstallerContract(
   assertForbiddenConstructsAbsent(script);
   assertNetworkBoundary(script);
   assertRuntimeStructure(script);
+  assertDiagnosticStreams(script);
   assertChecksumVerification(script);
   assertRemoteLocalSeparation(script);
   assertArchiveEntryValidation(script);
@@ -62,6 +63,97 @@ function assertNetworkBoundary(script: string): void {
   // Every scheme occurrence must have been captured by the URL scan above,
   // so no second URL construction path can hide behind string assembly.
   expect(codeLines.split("://").length - 1).toBe(urls.length);
+}
+
+/**
+ * The only functions allowed to write to the process's stdout, and why (issue
+ * #49). Two different reasons are listed together because the rule they share
+ * is the same one: a plain install must leave stdout empty.
+ *
+ * `usage` / `print_requirements` / `check_requirements` are the results of the
+ * explicit display and query options, which a caller asked for. Every other
+ * entry is an internal helper whose stdout is its return value, consumed by a
+ * `$(...)` in its caller and therefore never reaching the process's stdout.
+ */
+const STDOUT_WRITING_FUNCTIONS = new Set([
+  "usage",
+  "print_requirements",
+  "check_requirements",
+  "url_encode_segment",
+  "resolve_expected_release_tag",
+  "resolve_install_dir",
+  "detect_target",
+  "resolve_asset_arch_label",
+  "render_archive_asset_name",
+  "render_archive_asset_name_prefix",
+  "render_archive_asset_name_suffix",
+]);
+
+/**
+ * Blanks out quoted segments so shell syntax can be looked for in what is left.
+ * The generated script never escapes a quote inside a quoted string, so a
+ * non-greedy match to the next quote of the same kind ends where the shell ends
+ * it.
+ */
+function withoutQuotedText(line: string): string {
+  return line.replace(/'[^']*'/g, "''").replace(/"[^"]*"/g, '""');
+}
+
+/** Splits the script into its top-level `name() { ... }` bodies. */
+function topLevelFunctions(script: string): Map<string, string> {
+  const functions = new Map<string, string>();
+  for (const match of script.matchAll(/^(\w+)\(\) \{\n([\s\S]*?)\n\}$/gm)) {
+    const [, name, body] = match;
+    if (name !== undefined && body !== undefined) {
+      functions.set(name, body);
+    }
+  }
+  return functions;
+}
+
+/**
+ * A normal install must expose an empty stdout, so every non-error message is
+ * routed through `log` and the directory / archive listings are gone (issue
+ * #49). The e2e suite is what proves the resulting streams, by running a real
+ * `sh`; this scan only catches a reintroduced `printf` or `ls` at generation
+ * time, on configs no runtime test happens to cover.
+ */
+function assertDiagnosticStreams(script: string): void {
+  expect(script).toContain(`log() {
+  printf '%s\\n' "$*" >&2
+}`);
+
+  const functions = topLevelFunctions(script);
+  // A renamed or restructured helper would otherwise empty the scan below and
+  // pass for the wrong reason. Only unconditionally emitted names are demanded:
+  // `resolve_expected_release_tag` exists for `{version}` templates alone.
+  for (const name of ["main", "usage", "detect_target", "download_and_install"]) {
+    expect([...functions.keys()]).toContain(name);
+  }
+
+  for (const [name, body] of functions) {
+    if (STDOUT_WRITING_FUNCTIONS.has(name)) {
+      continue;
+    }
+    for (const line of withoutComments(body).split("\n")) {
+      // A `printf` reaches stdout only when it starts a command and neither
+      // redirects nor feeds a pipeline. The generated runtime also uses
+      // `printf` as a string operation inside `$(...)` and as a pipeline
+      // source, and neither of those leaves the function.
+      //
+      // The `|` and `>` are looked for outside quoted text, so a message that
+      // merely contains one is still scanned rather than silently exempted.
+      const shellSyntax = withoutQuotedText(line);
+      if (/^\s*printf\s/.test(line) && !shellSyntax.includes("|") && !shellSyntax.includes(">")) {
+        throw new Error(`Unredirected printf in ${name}(): ${line}`);
+      }
+    }
+  }
+
+  // The temporary directory, archive entry, and extracted directory listings
+  // are removed from the install flow rather than redirected: they are
+  // unbounded output no normal install needs.
+  expect(withoutComments(script)).not.toMatch(/^\s*ls\s/m);
 }
 
 function assertRuntimeStructure(script: string): void {

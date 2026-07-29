@@ -113,6 +113,10 @@ fail() {
   exit 1
 }
 
+log() {
+  printf '%s\n' "$*" >&2
+}
+
 usage() {
   printf '%s\n' "usage: $0 [--version <version>] [--install-dir <dir>]"
   printf '%s\n' "       $0 --requirements [--check-requirements]"
@@ -153,7 +157,6 @@ print_requirements() {
   printf '%s\n' '- od: Encodes URL path segments safely.'
   printf '%s\n' '- tr: Encodes URL path segments, canonicalizes OS names, and normalizes expected checksums to lowercase.'
   printf '%s\n' '- cut: Encodes URL path segments safely.'
-  printf '%s\n' '- ls: Lists downloaded and extracted files for diagnostics.'
   printf '%s\n' '- tar: Lists and extracts tar.gz archives.'
   printf '%s\n' '- sha256sum or shasum: Verifies SHA-256 checksums.'
   printf '%s\n' ''
@@ -249,12 +252,6 @@ check_requirements() {
     printf 'missing: %s\n' 'cut'
     status=1
   fi
-  if command -v 'ls' >/dev/null 2>&1; then
-    printf 'ok: %s\n' 'ls'
-  else
-    printf 'missing: %s\n' 'ls'
-    status=1
-  fi
   if command -v 'tar' >/dev/null 2>&1; then
     printf 'ok: %s\n' 'tar'
   else
@@ -298,7 +295,6 @@ check_runtime_dependencies() {
   require_command 'od'
   require_command 'tr'
   require_command 'cut'
-  require_command 'ls'
   case "$ARCHIVE_FORMAT" in
     tar.gz) require_command 'tar' ;;
     zip) require_command 'unzip' ;;
@@ -603,10 +599,8 @@ curl_download() {
   url=$1
   output_path=$2
   label=$3
-  printf '%s\n' "installerer: requesting $url"
+  log "installerer: requesting $url"
   curl -fsSL "$url" -o "$output_path" || fail "failed to download $label"
-  printf '%s\n' "installerer: downloaded files:"
-  ls -la "$tmpdir"
 }
 
 is_valid_sha256_hex() {
@@ -697,17 +691,6 @@ list_archive_entries() {
       fail "unsupported archive format: $ARCHIVE_FORMAT"
       ;;
   esac
-  # The listing is echoed from the file rather than the command being piped into
-  # tee: a pipeline reports only its last command's status, and fail() inside a
-  # pipeline component runs in a subshell, so a listing failure would neither be
-  # detected nor stop the install. Reading the file back keeps that failure on
-  # the command itself and keeps this print unable to change the verdict.
-  #
-  # Control characters are removed first because entry names are Release
-  # content, and this goes to a terminal. tr is already required for URL
-  # encoding, so echoing the listing costs no new dependency.
-  printf '%s\n' "installerer: archive entries:"
-  tr -d '\000-\010\013\014\016-\037\177' < "$listing_path"
 }
 
 require_unique_archive_entry() {
@@ -802,8 +785,6 @@ extract_archive() {
       fail "unsupported archive format: $ARCHIVE_FORMAT"
       ;;
   esac
-  printf '%s\n' "installerer: extracted files:"
-  ls -laR "$extract_dir"
 
   # A symlink is rejected before the regular-file test so that a link is
   # reported as a link rather than as whatever its target happens to be, and so
@@ -857,7 +838,7 @@ download_and_install() {
   verify_sha256
   extract_archive
   install_binary
-  printf '%s\n' "installed $BINARY_NAME to $INSTALL_DIR/$BINARY_NAME"
+  log "installed $BINARY_NAME to $INSTALL_DIR/$BINARY_NAME"
 }
 
 install_latest() {
@@ -882,7 +863,7 @@ install_latest() {
   prefix=$(render_archive_asset_name_prefix "$os" "$asset_arch_label")
   suffix=$(render_archive_asset_name_suffix "$os" "$asset_arch_label")
   resolved_version=$(resolve_expected_release_tag "$checksum_index_path" "$prefix" "$suffix") || exit 1
-  printf '%s\n' "installerer: resolved latest version $resolved_version"
+  log "installerer: resolved latest version $resolved_version"
   archive_asset_name=$(render_archive_asset_name "$resolved_version" "$os" "$asset_arch_label")
   validate_archive_asset_name "$archive_asset_name"
   version_path=$(url_encode_segment "$resolved_version")
