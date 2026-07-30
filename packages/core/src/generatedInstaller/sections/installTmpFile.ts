@@ -42,6 +42,14 @@ export function renderCleanupTrap(): string {
  */
 export function renderInstallBinary(): string {
   return `install_binary() {
+  # mv moves a file *into* an existing directory instead of replacing it, so a
+  # directory at the destination would otherwise leave the install reporting
+  # success with nothing installed and an orphaned 0755 file inside it. This is
+  # not the existing-target policy of issue #37 — a symlink or any other
+  # non-regular type is still replaced — only the one destination type mv cannot
+  # overwrite at all.
+  [ ! -d "$install_path" ] || fail "install target is a directory: $install_path"
+
   mkdir -p -- "$INSTALL_DIR" || fail "failed to create install directory: $INSTALL_DIR"
 
   install_tmp=$(mktemp -- "$INSTALL_DIR/.$BINARY_NAME.tmp.XXXXXX") \\

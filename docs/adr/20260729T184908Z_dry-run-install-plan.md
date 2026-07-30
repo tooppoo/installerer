@@ -44,7 +44,9 @@ execute_install_plan   # download, verify, extract, place
 
 **The plan goes to stdout; everything else goes to stderr**, per [the stdout/stderr contract](20260728T143536Z_generated-installer-stdout-stderr-contract.md). The output is human-readable with a fixed field order. It is deliberately _not_ a stable machine-readable API: [issue #60](https://github.com/tooppoo/installerer/issues/60) owns machine-readable URL output, and a JSON form of the whole plan remains open.
 
-**The destination policy verdict is a dry-run-only rejection.** `inspect_destination` classifies the target as `absent`, `regular-file`, `symlink`, `directory`, or `other`, and plans `create`, `replace`, or `reject` accordingly. A `reject` makes `--dry-run` exit non-zero, after printing the plan — the exit status carries the verdict, and the result the caller asked for is not demoted to a diagnostic. The actual install still overwrites whatever stands at the destination. Enforcing the policy there changes an install's observable behavior for users who currently replace a symlinked target successfully, and that is issue #37's decision to make.
+**The destination policy verdict is a dry-run-only rejection.** `inspect_destination` classifies the target as `absent`, `regular-file`, `symlink`, `directory`, or `other`, and plans `create`, `replace`, or `reject` accordingly. A `reject` makes `--dry-run` exit non-zero, after printing the plan — the exit status carries the verdict, and the result the caller asked for is not demoted to a diagnostic. The actual install ignores the verdict and still replaces a symlink or any other non-regular type it finds. Enforcing the policy there changes an install's observable behavior for users who currently replace a symlinked target successfully, and that is issue #37's decision to make.
+
+A directory destination is the one exception, and it is a bug fix rather than a policy: `mv` moves a file _into_ an existing directory instead of over it, so an install over a directory reported success, installed nothing, and stranded a mode-0755 temporary file inside it. `install_binary` now rejects a directory destination outright. Nothing else about the install's overwrite behavior changes.
 
 `--dry-run` combines with `--version` and `--install-dir`, and is refused with `--requirements` / `--check-requirements`. Those two are terminal introspection options that never resolve a plan, so combining them with one would ask for two unrelated outputs on the same stdout.
 
@@ -58,7 +60,7 @@ Rejected. It is the one design the requirement rules out. Two paths agree only f
 
 ### Report the destination policy verdict without failing on it
 
-A dry-run could print `planned action: reject` and still exit `0`, which would match the actual install's current behavior exactly. Rejected because it makes the exit status useless for the case a caller most needs it for. A plan that names no executable install is not a plan a script should proceed on, and `--dry-run`'s contract is that `0` means a complete, executable plan was produced.
+A dry-run could print `planned action: reject` and still exit `0`, which would match the actual install's current behavior exactly. Rejected because it makes the exit status useless for the case a caller most needs it for. A plan that names no installable destination is not a plan a script should proceed on, and `--dry-run`'s contract is that `0` means every check it could run passed and a complete plan was resolved.
 
 The cost is accepted and stated: until issue #37 lands, a dry-run is stricter than the install it describes. The asymmetry errs in the safe direction — it refuses to promise an install that would destroy a symlink or fail on a directory — whereas the reverse would have a dry-run bless something the policy forbids.
 
@@ -90,8 +92,10 @@ Rejected as premature. The fields a machine consumer needs are not settled, and 
 
 ### Negative Consequences
 
-- Until issue #37 lands, `--dry-run` can reject a destination the install would happily overwrite. A caller gating an install on a successful dry-run therefore refuses installs that would currently succeed.
+- Until issue #37 lands, `--dry-run` can reject a symlink or other non-regular destination the install would happily replace. A caller gating an install on a successful dry-run therefore refuses installs that would currently succeed.
+- An install over a directory destination now fails where it previously exited `0`. That path installed nothing either way, so no working install breaks, but a caller that read the exit status as "the binary is in place" now sees the truth instead of a false success.
 - A dry-run's verdict is a snapshot. The latest release and the destination's state can both change between the dry-run and the install, so a successful dry-run does not guarantee a successful install. Nothing reserves either.
+- `inspect_destination` cannot distinguish "absent" from "not stattable". Every `test` probe fails closed, so a destination under a directory that denies search is reported as `absent` / `create`, and an unwritable existing file as `regular-file` / `replace`. A dry-run therefore does not prove the install directory is writable — that stays a runtime premise, listed under `--check-requirements`'s `Not checked:` section.
 - A `{version}` template's latest dry-run is not offline. On a host without network access it fails rather than printing a partial plan; `--offline-dry-run` is out of scope.
 - The plan's format may change without a deprecation cycle. A caller parsing it today has no compatibility promise.
 

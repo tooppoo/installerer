@@ -24,6 +24,14 @@ import type { RenderContext } from "../renderContext";
  * shell's working directory instead of staying the literal text that was in
  * the index file — this must stay disabled for the split only (not the
  * whole function), matching the field-splitting-only intent.
+ *
+ * `${2-}` rather than `$2`: the script runs under `set -u`, so a blank line or
+ * a one-field line anywhere in the index would otherwise abort the whole run
+ * with the shell's own "parameter not set" message — bypassing `fail`, and so
+ * bypassing the diagnostic contract as well. The default makes the `continue`
+ * below reachable, which is where such a record belongs. This is Release
+ * content, and `--dry-run` reads it (issue #59), so a malformed release must
+ * produce a diagnostic rather than a raw shell error.
  */
 export function renderVersionResolution({ templateSegments }: RenderContext): string {
   if (!templateUsesPlaceholder(templateSegments, "version")) {
@@ -40,7 +48,7 @@ export function renderVersionResolution({ templateSegments }: RenderContext): st
     set -f
     set -- $line
     set +f
-    filename=$2
+    filename=\${2-}
     [ -n "$filename" ] || continue
     case "$filename" in
       "$prefix"*"$suffix")

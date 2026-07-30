@@ -81,6 +81,15 @@ export function renderMain(): string {
   fi
   INSTALL_DIR=$(resolve_install_dir "$install_dir_raw")
   [ -n "$INSTALL_DIR" ] || fail "install directory must not be empty"
+  # The install path is a printed plan field (issue #59), and a control
+  # character in it would forge plan lines or reach the terminal as an escape
+  # sequence. Every Release-controlled field is already scrubbed by
+  # is_valid_git_tag / validate_archive_asset_name; this is the same rule for
+  # the one field an argument controls. A bracket expression, not grep, because
+  # this runs before the dependency gate.
+  case "$INSTALL_DIR" in
+    *[[:cntrl:]]*) fail "install directory must not contain control characters" ;;
+  esac
   validate_binary_path_in_archive "$BINARY_PATH_IN_ARCHIVE"
   if [ "$saw_dry_run" -eq 1 ]; then
     check_plan_dependencies

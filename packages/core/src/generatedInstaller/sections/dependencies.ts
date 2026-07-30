@@ -146,7 +146,12 @@ function renderPlanDependencies({ resolvedDependencies, templateSegments }: Rend
   const byStage = (stage: RuntimeDependencyStage) =>
     resolvedDependencies.dependencies.filter((dependency) => dependency.stage === stage);
 
+  // `:` keeps the body non-empty: a compound body with no commands is a shell
+  // parse error, so a future dependency set with no plan-stage entry would
+  // otherwise emit an installer that does not run at all rather than failing
+  // here in the generator.
   const planLines = byStage("plan").map(renderGateLine);
+  const planBody = planLines.length > 0 ? planLines : ["  :"];
   const tagResolutionLines = byStage("latest-tag-resolution").map(renderGateLine);
 
   const resolvesLatestTag = templateUsesPlaceholder(templateSegments, "version");
@@ -159,7 +164,7 @@ ${tagResolutionLines.map((line) => `  ${line}`).join("\n")}
       : "";
 
   return `check_plan_dependencies() {
-${planLines.join("\n")}
+${planBody.join("\n")}
 ${tagResolutionBlock}}
 
 `;

@@ -219,11 +219,15 @@ A dry-run checks only the commands it will actually run. Each dependency declare
 
 A dry-run runs every pre-install check that does not require performing the install: option combinations, version validation, target detection, architecture label resolution, archive asset name validation, install directory resolution, latest version resolution, and the existing install target policy.
 
-`0` means a complete, executable plan was produced. A non-zero status means it was not — either a check above rejected the install, or a latest release tag could not be resolved. A rejected destination is the one case where the plan is still printed before the failure: the exit status carries the verdict, and the result the caller asked for stays on stdout.
+`0` means every check above passed and a complete plan was resolved. A non-zero status means one of them rejected the install, or a latest release tag could not be resolved. A rejected destination is the one case where the plan is still printed before the failure: the exit status carries the verdict, and the result the caller asked for stays on stdout.
 
-`destination status` and `planned action` follow the existing install target policy: an absent path is a `create`, a regular file is a `replace`, and a symlink, directory, or any other type is a `reject`. The symlink test runs before the existence test, so a dangling symlink is reported as a symlink rather than as an absent path.
+`destination status` and `planned action` follow the existing install target policy: an absent path is a `create`, a regular file is a `replace`, and a symlink, directory, or any other type is a `reject`. The symlink test runs before the existence test, so a dangling symlink is reported as a symlink rather than as an absent path. The actual install does not yet apply that policy — it still replaces a symlink or other non-regular destination — so a `reject` is currently a dry-run verdict about what _should_ happen, not a prediction of what the install would do. A directory destination is the exception: the install refuses that outright, because `mv` would move the binary into the directory rather than over it.
 
-Two limits are worth stating plainly. The destination is observed, not held: nothing stops it from changing between the dry-run and the install. Neither is a latest release reserved. A successful dry-run therefore does not guarantee a successful install — it reports what the install would do given the state at the moment it ran.
+Three limits are worth stating plainly:
+
+- The destination is observed, not held. Nothing stops it from changing between the dry-run and the install, and no latest release is reserved either. A successful dry-run therefore does not guarantee a successful install — it reports what the install would do given the state at the moment it ran.
+- The destination's state is read with file tests, which fail closed. A path the runtime cannot stat — for example one under a directory that denies search — is reported as `absent` / `create`, and an existing file the runtime cannot write as `regular-file` / `replace`.
+- Nothing here proves the install directory is writable. That stays a runtime premise, listed under `--check-requirements`'s `Not checked:` section rather than probed.
 
 See [the dry run ADR](../adr/20260729T184908Z_dry-run-install-plan.md) for why plan resolution is shared, why a rejected destination fails only under `--dry-run` while the install still overwrites, and what was rejected along the way. The [dry-run scenarios](../../e2e/dryRun.repor) run every rule above against real `sh`.
 
