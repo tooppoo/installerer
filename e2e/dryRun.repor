@@ -340,6 +340,30 @@ case "an unsafe --version is rejected before any plan is printed" {
   }
 }
 
+case "a control character in the install directory is refused" {
+  # The install path is a printed plan field, so a newline in it would forge a
+  # plan line. Refused for a plain install too, not only under --dry-run, which
+  # is why both are run here.
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0 --install-dir "$(printf 'bin\nplanned action: create')" --dry-run
+
+  assert {
+    exit 1
+    stdout empty
+    stderr text_equals "installerer: install directory must not contain control characters\n"
+  }
+
+  $ HOME="$PWD" TMPDIR="$PWD/tmp" installer --version v1.0.0 --install-dir "$(printf 'bin\nx')"
+
+  assert {
+    exit 1
+    stdout empty
+    stderr text_equals "installerer: install directory must not contain control characters\n"
+    not {
+      file <"curl.log"> exists
+    }
+  }
+}
+
 case "--dry-run is refused together with --requirements" {
   $ HOME="$PWD" installer --dry-run --requirements
 

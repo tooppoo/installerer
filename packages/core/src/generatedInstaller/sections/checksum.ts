@@ -2,7 +2,8 @@
  * Checksum handling, split across the archive download (issue #43): the
  * expected value is looked up, format-checked, and normalized from
  * $checksum_path alone, and only the final comparison needs the downloaded
- * $archive_path. Both halves read variables download_and_install() sets.
+ * $archive_path. Both halves read variables resolve_install_plan() and
+ * execute_install_plan() set.
  */
 export function renderChecksumVerification(): string {
   return `is_valid_sha256_hex() {

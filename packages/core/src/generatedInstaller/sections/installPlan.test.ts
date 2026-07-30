@@ -1,6 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -161,6 +168,7 @@ describe("--dry-run install plan", () => {
       "https://github.com/tooppoo/rellog/releases/download/v1.0.0/rellog_v1.0.0_linux_x86_64.tar.gz",
     );
     expect(fields.get("network access during dry-run")).toBe("none");
+    expect(existsSync(path.join(workspace.root, "curl.log"))).toBe(false);
   });
 
   test("a versionless latest dry-run reports the tag as unresolved by design, not as missing", () => {
@@ -178,6 +186,7 @@ describe("--dry-run install plan", () => {
       "https://github.com/tooppoo/rellog/releases/latest/download/checksums.txt",
     );
     expect(fields.get("network access during dry-run")).toBe("none");
+    expect(existsSync(path.join(workspace.root, "curl.log"))).toBe(false);
   });
 
   test("a {version} latest dry-run resolves the tag from the checksum index", () => {
@@ -196,6 +205,11 @@ describe("--dry-run install plan", () => {
       "https://github.com/tooppoo/rellog/releases/download/v2.0.0/checksums.txt",
     );
     expect(fields.get("network access during dry-run")).toBe("checksum-index-only");
+    // Exact, so the tag-specific URLs above are asserted to have been built
+    // without being requested.
+    expect(readFileSync(path.join(workspace.root, "curl.log"), "utf8")).toBe(
+      "https://github.com/tooppoo/rellog/releases/latest/download/checksums.txt\n",
+    );
   });
 
   test("the resolved plan is reported on stdout and every diagnostic on stderr", () => {

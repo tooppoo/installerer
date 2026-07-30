@@ -25,6 +25,8 @@ Passing `--version <version>` installs the pinned release tag. `--version latest
 
 If `--install-dir` is omitted, the generated script uses `defaults.installDir` from JSON config. When config omits that field, the generator normalizes it to `$HOME/.local/bin`.
 
+A resolved install directory containing a control character is refused, for every install and not only under `--dry-run`. The install path is a value the runtime prints, so a newline or a terminal escape sequence in it would forge output lines or reach the terminal — the same rule already applied to the release tag and the archive filename.
+
 JSON config intentionally has no `defaults.version` field.
 
 `--version`, `--install-dir`, and `--dry-run` are **install options**; `--requirements` and `--check-requirements` are **test options** — see [Runtime Requirements Introspection](#runtime-requirements-introspection) below for their behavior and the rule against mixing the two groups. `--dry-run` is a terminal modifier of the install flow rather than a separate mode: it resolves the same plan an install would, and stops before executing it (see [Dry Run And The Install Plan](#dry-run-and-the-install-plan)).
@@ -59,18 +61,20 @@ That stdout is consumed by the calling command substitution and never reaches th
 
 ## Install Flow
 
-An install is resolved before it is performed. The runtime separates the two into four steps, and `main` runs the first three for every install:
+An install is resolved before it is performed. The runtime separates the two into four steps:
 
 ```text
 resolve_install_plan   # release source, release tag, target, asset name, URLs, destination state
-validate_install_plan  # the install destination policy verdict
-print_install_plan     # the plan, to stdout (--dry-run only)
+print_install_plan     # the plan, to stdout                        (--dry-run only)
+validate_install_plan  # the install destination policy verdict     (--dry-run only)
 execute_install_plan   # download, verify, extract, place
 ```
 
+`main` always runs `resolve_install_plan`. Under `--dry-run` it then prints the plan, validates it, and exits; otherwise it runs `execute_install_plan` and never validates. Printing comes before validating so that a rejected plan is still on stdout when the process exits non-zero, per [the output stream rules](#output-streams).
+
 `resolve_install_plan` decides everything an install is determined by and performs none of it. Whether the release comes from `--version` or from the latest release is a branch inside it, not a separate function — so a latest install and a pinned install share the target detection, the archive filename rendering, the URL construction, and the destination inspection rather than each implementing them.
 
-That sharing is what [Dry Run And The Install Plan](#dry-run-and-the-install-plan) below rests on: `--dry-run` stops after the first three steps, and the plan it prints is the plan an install would carry out.
+That sharing is what [Dry Run And The Install Plan](#dry-run-and-the-install-plan) below rests on: `--dry-run` stops after the first three steps, and the plan it prints is the plan an install would carry out. `validate_install_plan` is the one step the two do not share, and [Validation And Exit Status](#validation-and-exit-status) explains why.
 
 ## Target Detection And Architecture Label Resolution
 

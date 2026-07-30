@@ -122,8 +122,9 @@ describe("generated installer runtime dispatch", () => {
     if (!hostTargetSupported) {
       return;
     }
-    // "Latest" is a syntactically valid Git tag, so install_pin proceeds to
-    // the encoded release-tag download URL and fails only at the stub curl.
+    // "Latest" is a syntactically valid Git tag, so a pinned release source
+    // proceeds to the encoded release-tag download URL and fails only at the
+    // stub curl.
     // The checksum file is requested before the archive.
     expect(run.status).toBe(1);
     expect(run.stdout).toBe("");
@@ -134,7 +135,7 @@ describe("generated installer runtime dispatch", () => {
   });
 
   test.skipIf(!hostTargetSupported)(
-    "without {version}, install_latest downloads versionless latest assets directly",
+    "without {version}, a latest release source downloads versionless latest assets directly",
     () => {
       const script = generateFromFixture("without-version-tar-gz");
       const run = runInstaller(script, []);
