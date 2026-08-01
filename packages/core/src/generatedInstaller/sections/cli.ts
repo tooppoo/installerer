@@ -1,6 +1,18 @@
 import { localInstallCommandExamples } from "../../installCommandExamples";
 import { shellLiteral } from "../shell";
 
+/**
+ * `main()` owns argument parsing, option-combination rules, and the four-stage
+ * install flow: resolve the plan, validate it, print it, execute it (issue
+ * #59). `--dry-run` stops after the first three, so both flows reach the
+ * install destination through the same resolution rather than through two
+ * descriptions of it.
+ *
+ * `tmpdir` is initialized here because `setup_workspace` treats an empty value
+ * as "no workspace yet" and the script runs under `set -u`. `release_source`
+ * is decided here too, before the dependency gate, because which dependencies
+ * a dry-run needs depends on it.
+ */
 export function renderMain(): string {
   return `main() {
   version=
@@ -9,6 +21,8 @@ export function renderMain(): string {
   saw_install_dir=0
   saw_requirements=0
   saw_check_requirements=0
+  saw_dry_run=0
+  tmpdir=
 
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -28,6 +42,10 @@ export function renderMain(): string {
         saw_install_dir=1
         shift 2
         ;;
+      --dry-run)
+        saw_dry_run=1
+        shift
+        ;;
       --requirements)
         saw_requirements=1
         shift
@@ -44,8 +62,8 @@ export function renderMain(): string {
   done
 
   if [ "$saw_requirements" -eq 1 ] || [ "$saw_check_requirements" -eq 1 ]; then
-    if [ "$saw_version" -eq 1 ] || [ "$saw_install_dir" -eq 1 ]; then
-      fail "--requirements/--check-requirements must not be combined with --version/--install-dir"
+    if [ "$saw_version" -eq 1 ] || [ "$saw_install_dir" -eq 1 ] || [ "$saw_dry_run" -eq 1 ]; then
+      fail "--requirements/--check-requirements must not be combined with --version/--install-dir/--dry-run"
     fi
     [ "$saw_requirements" -eq 0 ] || print_requirements
     if [ "$saw_check_requirements" -eq 1 ]; then
@@ -56,16 +74,38 @@ export function renderMain(): string {
   fi
 
   [ "$version" != "latest" ] || fail "--version latest is ambiguous; omit --version for latest install"
+  if [ -n "$version" ]; then
+    release_source=pinned
+  else
+    release_source=latest
+  fi
   INSTALL_DIR=$(resolve_install_dir "$install_dir_raw")
   [ -n "$INSTALL_DIR" ] || fail "install directory must not be empty"
+  # The install path is a printed plan field (issue #59), and a control
+  # character in it would forge plan lines or reach the terminal as an escape
+  # sequence. Every Release-controlled field is already scrubbed by
+  # is_valid_git_tag / validate_archive_asset_name; this is the same rule for
+  # the one field an argument controls. A bracket expression, not grep, because
+  # this runs before the dependency gate.
+  case "$INSTALL_DIR" in
+    *[[:cntrl:]]*) fail "install directory must not contain control characters" ;;
+  esac
   validate_binary_path_in_archive "$BINARY_PATH_IN_ARCHIVE"
-  check_runtime_dependencies
-
-  if [ -n "$version" ]; then
-    install_pin "$version"
+  if [ "$saw_dry_run" -eq 1 ]; then
+    check_plan_dependencies
   else
-    install_latest
+    check_runtime_dependencies
   fi
+
+  resolve_install_plan "$version"
+
+  if [ "$saw_dry_run" -eq 1 ]; then
+    print_install_plan
+    validate_install_plan
+    exit 0
+  fi
+
+  execute_install_plan
 }
 
 `;
@@ -94,6 +134,7 @@ export function renderUsage(): string {
     "options:",
     "  --version <version>     Install a specific release tag instead of latest.",
     "  --install-dir <dir>     Install into <dir> instead of the default install directory.",
+    "  --dry-run               Print the install plan and exit without installing anything.",
     "  --requirements          Print the runtime requirements for this installer.",
     "  --check-requirements    Check whether runtime requirements are satisfied.",
     "  --help                  Show this help message.",
@@ -104,7 +145,7 @@ export function renderUsage(): string {
   const staticBody = staticLines.map((line) => `  printf '%s\\n' ${shellLiteral(line)}`).join("\n");
 
   return `usage() {
-  printf '%s\\n' "usage: $0 [--version <version>] [--install-dir <dir>]"
+  printf '%s\\n' "usage: $0 [--version <version>] [--install-dir <dir>] [--dry-run]"
   printf '%s\\n' "       $0 --requirements [--check-requirements]"
   printf '%s\\n' "       $0 --check-requirements"
   printf '%s\\n' "       $0 --help"

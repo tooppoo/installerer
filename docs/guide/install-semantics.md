@@ -80,6 +80,8 @@ For a `{version}` archive template, the Web UI offers an "Expected release tag c
 
 Every URL path segment (`owner`, `repo`, resolved or pinned version, and asset filenames) is percent-encoded as its own path segment; a complete URL is never encoded as one opaque string. See [the URL generation and encoding mechanics](./generated-installer-runtime.md#url-generation-and-encoding) for the encoding detail.
 
+The URLs below are what a full install requests. A `--dry-run` requests only the subset it needs to resolve the plan, which for the first shape below is the `latest/download` checksum file and for the other two is nothing at all — see [dry run network access](./generated-installer-runtime.md#network-access).
+
 ### `{version}` template latest install
 
 ```text

@@ -31,6 +31,7 @@ function contextWithExtraDependency(commands: string[]): RenderContext {
           id: "test-extra-all-commands",
           label: "test extra all-commands dependency",
           reason: "test",
+          stage: "install",
           check: { type: "all-commands", commands },
         },
       ],

@@ -38,12 +38,14 @@ describe("installer generation", () => {
 
     expect(script).toStartWith("#!/bin/sh");
     expect(script).toContain("main()");
-    expect(script).toContain("install_latest()");
-    expect(script).toContain("install_pin()");
-    expect(script).toContain("download_and_install()");
+    expect(script).toContain("resolve_install_plan()");
+    expect(script).toContain("validate_install_plan()");
+    expect(script).toContain("print_install_plan()");
+    expect(script).toContain("execute_install_plan()");
     expect(script).toContain("printf '%s' \"$REPO\" '_' \"$version\" '_' \"$target\" '.tar.gz'");
     expect(script).toContain("--version latest is ambiguous");
     expect(script).toContain("--install-dir");
+    expect(script).toContain("--dry-run");
     expect(script).toContain("--help");
     expect(script).toContain('archive_path="$tmpdir/archive"');
     expect(script).not.toContain("eval");
@@ -61,6 +63,7 @@ describe("installer generation", () => {
     const script = generateInstaller(result.config);
 
     expect(script).toContain("check_runtime_dependencies()");
+    expect(script).toContain("check_plan_dependencies()");
     expect(script).toContain("require_command 'curl'");
     expect(script).toContain("CHECKSUM_COMMAND='sha256sum'");
     expect(script).toContain("CHECKSUM_COMMAND='shasum'");
@@ -79,7 +82,7 @@ describe("installer generation", () => {
     expect(script).toContain('install_tmp=$(mktemp -- "$INSTALL_DIR/.$BINARY_NAME.tmp.XXXXXX")');
     expect(script).toContain('cp -- "$extracted_binary" "$install_tmp"');
     expect(script).toContain('chmod -- 755 "$install_tmp"');
-    expect(script).toContain('mv -- "$install_tmp" "$INSTALL_DIR/$BINARY_NAME"');
+    expect(script).toContain('mv -- "$install_tmp" "$install_path"');
     expect(script).toContain("install_tmp=\n}");
     expect(script).toContain("trap cleanup EXIT");
     expect(script).toContain("trap cleanup_on_signal HUP INT TERM");
@@ -184,8 +187,13 @@ describe("installer generation", () => {
     expect(script).toContain(
       'checksum_url="https://github.com/$owner_path/$repo_path/releases/latest/download/$checksum_path_segment"',
     );
-    // The archive name is rendered from a versionless template (empty version).
-    expect(script).toContain('render_archive_asset_name "" "$os" "$asset_arch_label"');
+    // A latest install leaves the resolved version empty, which is what the
+    // versionless template renders the archive name from and what selects the
+    // latest/download URLs above.
+    expect(script).toContain("    resolved_version=\n");
+    expect(script).toContain(
+      'archive_asset_name=$(render_archive_asset_name "$resolved_version" "$os" "$asset_arch_label")',
+    );
     // Install source is logged as latest; the resolved release tag is not.
     expect(script).toContain('log "installerer: install source latest"');
     expect(script).not.toContain("resolved latest version");

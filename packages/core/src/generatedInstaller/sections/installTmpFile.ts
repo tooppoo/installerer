@@ -34,7 +34,7 @@ export function renderCleanupTrap(): string {
 }
 
 /**
- * Places $extracted_binary into $INSTALL_DIR via a temporary file created with an unpredictable name, so a failed copy/chmod/mv never clobbers an existing binary and never leaves a guessably-named file behind.
+ * Places $extracted_binary at $install_path via a temporary file created in $INSTALL_DIR with an unpredictable name, so a failed copy/chmod/mv never clobbers an existing binary and never leaves a guessably-named file behind. $install_path is the destination resolve_install_plan settled on, so the install writes where the plan said it would.
  *
  * mktemp creates the file mode-0600, so mode is fixed to 755 explicitly rather than relying on the source file's mode, cp's mode-preservation behavior, or the invoking shell's umask. See docs/adr/20260710T175612Z_installed-binary-permission-mode.md for why 0755 (not +x, not 0750) was chosen.
  *
@@ -42,6 +42,14 @@ export function renderCleanupTrap(): string {
  */
 export function renderInstallBinary(): string {
   return `install_binary() {
+  # mv moves a file *into* an existing directory instead of replacing it, so a
+  # directory at the destination would otherwise leave the install reporting
+  # success with nothing installed and an orphaned 0755 file inside it. This is
+  # not the existing-target policy of issue #37 — a symlink or any other
+  # non-regular type is still replaced — only the one destination type mv cannot
+  # overwrite at all.
+  [ ! -d "$install_path" ] || fail "install target is a directory: $install_path"
+
   mkdir -p -- "$INSTALL_DIR" || fail "failed to create install directory: $INSTALL_DIR"
 
   install_tmp=$(mktemp -- "$INSTALL_DIR/.$BINARY_NAME.tmp.XXXXXX") \\
@@ -55,7 +63,7 @@ export function renderInstallBinary(): string {
   chmod -- 755 "$install_tmp" \\
     || fail "failed to set binary mode"
 
-  mv -- "$install_tmp" "$INSTALL_DIR/$BINARY_NAME" \\
+  mv -- "$install_tmp" "$install_path" \\
     || fail "failed to place binary in install directory"
 
   install_tmp=

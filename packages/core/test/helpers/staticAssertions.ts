@@ -70,15 +70,17 @@ function assertNetworkBoundary(script: string): void {
  * #49). Two different reasons are listed together because the rule they share
  * is the same one: a plain install must leave stdout empty.
  *
- * `usage` / `print_requirements` / `check_requirements` are the results of the
- * explicit display and query options, which a caller asked for. Every other
- * entry is an internal helper whose stdout is its return value, consumed by a
- * `$(...)` in its caller and therefore never reaching the process's stdout.
+ * `usage` / `print_requirements` / `check_requirements` / `print_install_plan`
+ * are the results of the explicit display and query options, which a caller
+ * asked for. Every other entry is an internal helper whose stdout is its
+ * return value, consumed by a `$(...)` in its caller and therefore never
+ * reaching the process's stdout.
  */
 const STDOUT_WRITING_FUNCTIONS = new Set([
   "usage",
   "print_requirements",
   "check_requirements",
+  "print_install_plan",
   "url_encode_segment",
   "resolve_expected_release_tag",
   "resolve_install_dir",
@@ -127,7 +129,7 @@ function assertDiagnosticStreams(script: string): void {
   // A renamed or restructured helper would otherwise empty the scan below and
   // pass for the wrong reason. Only unconditionally emitted names are demanded:
   // `resolve_expected_release_tag` exists for `{version}` templates alone.
-  for (const name of ["main", "usage", "detect_target", "download_and_install"]) {
+  for (const name of ["main", "usage", "detect_target", "execute_install_plan"]) {
     expect([...functions.keys()]).toContain(name);
   }
 
@@ -160,17 +162,33 @@ function assertRuntimeStructure(script: string): void {
   expect(script).toStartWith("#!/bin/sh");
   expect(script.trimEnd()).toEndWith('main "$@"');
   expect(script).toContain("\nmain() {");
-  expect(script).toContain("\ninstall_latest() {");
-  expect(script).toContain("\ninstall_pin() {");
+  expect(script).toContain("\nresolve_install_plan() {");
+  expect(script).toContain("\nvalidate_install_plan() {");
+  expect(script).toContain("\nprint_install_plan() {");
+  expect(script).toContain("\nexecute_install_plan() {");
 
-  // main owns dispatch: --version present -> install_pin, absent -> install_latest.
+  // main owns dispatch, and both release sources reach the same resolver:
+  // --version present -> pinned, absent -> latest (issue #59).
   expect(script).toContain(
     `  if [ -n "$version" ]; then
-    install_pin "$version"
+    release_source=pinned
   else
-    install_latest
+    release_source=latest
   fi`,
   );
+
+  // --dry-run stops after the plan is resolved, validated, and printed, so no
+  // branch of it can reach the download, extraction, or placement steps.
+  expect(script).toContain(
+    `  if [ "$saw_dry_run" -eq 1 ]; then
+    print_install_plan
+    validate_install_plan
+    exit 0
+  fi
+
+  execute_install_plan`,
+  );
+  assertDryRunSideEffectFreedom(script);
 
   // --version latest is rejected as exact lowercase "latest"; other casings
   // fall through to ordinary Git tag validation instead of the special case.
@@ -191,6 +209,96 @@ function assertRuntimeStructure(script: string): void {
   expect(script).toContain('command -v "$1" >/dev/null 2>&1 || fail "$1 is required"');
   expect(script).toContain("require_command 'curl'");
   expect(script).toContain('fail "sha256sum or shasum is required"');
+}
+
+/**
+ * Commands that would change something outside the temporary workspace. `rm`
+ * is here too and exempted only for `cleanup`, whose whole job is removing
+ * `$tmpdir` and `$install_tmp` — the one filesystem write a dry-run is allowed
+ * to perform is undoing its own (issue #59).
+ */
+const DESTINATION_MUTATING_COMMANDS = ["mkdir", "cp", "mv", "chmod", "ln", "touch", "tar", "unzip"];
+
+/**
+ * Over-approximates the call graph: any mention of another top-level function's
+ * name inside a body counts as an edge, whether it is a call, a `trap` handler,
+ * or a word that merely looks like one. Over-approximating is the safe
+ * direction for the unreachability assertions below — a function this reports
+ * as reachable may not be, but one it reports as unreachable cannot be called.
+ */
+function reachableFrom(functions: Map<string, string>, roots: string[]): Set<string> {
+  const names = new Set(functions.keys());
+  const reached = new Set<string>();
+  const pending = [...roots];
+
+  while (pending.length > 0) {
+    const name = pending.pop();
+    if (name === undefined || reached.has(name)) {
+      continue;
+    }
+    reached.add(name);
+    for (const [word] of withoutComments(functions.get(name) ?? "").matchAll(/[A-Za-z_]\w*/g)) {
+      if (names.has(word) && !reached.has(word)) {
+        pending.push(word);
+      }
+    }
+  }
+
+  return reached;
+}
+
+/**
+ * `--dry-run` must resolve and print a plan without downloading, extracting, or
+ * placing anything (issue #59). The e2e suite proves that by running a real
+ * `sh` and inspecting the workspace afterwards; this scan proves the weaker but
+ * config-independent half — that the download, verification, extraction, and
+ * placement steps are not reachable from the dry-run entry points at all, so no
+ * config can produce an installer whose dry-run reaches one.
+ */
+function assertDryRunSideEffectFreedom(script: string): void {
+  const functions = topLevelFunctions(script);
+  const reachable = reachableFrom(functions, [
+    "check_plan_dependencies",
+    "resolve_install_plan",
+    "validate_install_plan",
+    "print_install_plan",
+  ]);
+
+  for (const name of [
+    "execute_install_plan",
+    "install_binary",
+    "extract_archive",
+    "list_archive_entries",
+    "require_unique_archive_entry",
+    "resolve_expected_checksum",
+    "verify_sha256",
+  ]) {
+    expect([...functions.keys()]).toContain(name);
+    expect([...reachable]).not.toContain(name);
+  }
+
+  for (const name of reachable) {
+    for (const line of withoutComments(functions.get(name) ?? "").split("\n")) {
+      // Quoted text is blanked first, so a command name appearing as an
+      // argument — `require_command 'mkdir'` — is not read as an invocation.
+      const shellSyntax = withoutQuotedText(line);
+      const commands =
+        name === "cleanup"
+          ? DESTINATION_MUTATING_COMMANDS
+          : [...DESTINATION_MUTATING_COMMANDS, "rm"];
+      for (const command of commands) {
+        if (new RegExp(String.raw`(?:^|[;&|(]|\|\||&&)\s*${command}\b`).test(shellSyntax)) {
+          throw new Error(`Dry-run reachable ${name}() runs ${command}: ${line}`);
+        }
+      }
+      // The checksum index is the only asset a dry-run may fetch: the archive
+      // and the verification checksum file must stay untouched until an
+      // install actually runs.
+      if (/\bcurl_download\b/.test(shellSyntax) && !/\$checksum_index_url\b/.test(line)) {
+        throw new Error(`Dry-run reachable ${name}() downloads a non-index asset: ${line}`);
+      }
+    }
+  }
 }
 
 /** Drops whole-line shell comments so an assertion matches code, not prose. */

@@ -1,3 +1,4 @@
+import { templateUsesPlaceholder } from "../archiveTemplate";
 import type { RenderContext } from "./renderContext";
 import { renderArchitectureLabel } from "./sections/architectureLabel";
 import { renderArchiveName, renderArchiveNamePrefixSuffix } from "./sections/archiveName";
@@ -11,16 +12,18 @@ import { renderExtractArchive } from "./sections/extraction";
 import { renderGitTag } from "./sections/gitTag";
 import { renderHeader } from "./sections/header";
 import { renderInstallDir } from "./sections/installDir";
+import { renderExecuteInstallPlan, renderResolveInstallPlan } from "./sections/installFlow";
 import {
-  renderDownloadAndInstall,
-  renderInstallLatest,
-  renderInstallPin,
-} from "./sections/installFlow";
+  renderInspectDestination,
+  renderPrintInstallPlan,
+  renderValidateInstallPlan,
+} from "./sections/installPlan";
 import { renderCleanup, renderInstallBinary } from "./sections/installTmpFile";
 import { renderMetadataComment } from "./sections/metadataComment";
 import { renderCheckRequirements } from "./sections/requirementChecks";
 import { renderPrintRequirements } from "./sections/requirements";
 import { renderRuntimeValidation } from "./sections/runtimeValidation";
+import { renderSetupWorkspace } from "./sections/filesystem";
 import { renderTarget } from "./sections/target";
 import { renderUrlEncoding } from "./sections/urlEncoding";
 import { renderVersionResolution } from "./sections/versionResolution";
@@ -55,10 +58,13 @@ export function composeInstallerScript(context: RenderContext): string {
     renderChecksumVerification(),
     renderExtractArchive(),
     renderCleanup(),
+    renderSetupWorkspace(templateUsesPlaceholder(context.templateSegments, "version")),
     renderInstallBinary(),
-    renderDownloadAndInstall(),
-    renderInstallLatest(context),
-    renderInstallPin(),
+    renderInspectDestination(),
+    renderResolveInstallPlan(context),
+    renderValidateInstallPlan(),
+    renderPrintInstallPlan(),
+    renderExecuteInstallPlan(),
     renderMainInvocation(),
   ].join("");
 }

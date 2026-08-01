@@ -149,6 +149,7 @@ describe("check_requirements with an all-commands dependency", () => {
             id: "test-all-commands",
             label: "test all-commands dependency",
             reason: "test",
+            stage: "install",
             check: { type: "all-commands", commands },
           },
         ],
