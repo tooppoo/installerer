@@ -647,8 +647,36 @@ is_valid_sha256_hex() {
 # anything costs no transfer and a malformed value is reported as itself
 # instead of resurfacing later as a mismatch.
 resolve_expected_checksum() {
-  expected_checksum=$(awk -v name="$archive_asset_name" '$2 == name { print $1; found=1; exit } END { if (!found) exit 1 }' "$checksum_path") \
-    || fail "checksum entry not found for $archive_asset_name"
+  # The whole file is scanned rather than stopping at the first match: a second
+  # row for the same asset means the Release artifact itself is inconsistent,
+  # and which of the two an installer picks would otherwise depend on row order
+  # (issue #44). The count decides before the token is inspected, so duplicate
+  # rows fail as duplicates whether their checksums agree, differ, or are
+  # malformed — the installer never picks one of them.
+  #
+  # The awk status is not reused as the "no row" verdict the way the replaced
+  # END { exit 1 } did: an unreadable checksum file or an awk that died partway
+  # exits nonzero too, and reporting either as a missing entry points a
+  # maintainer at the Release instead of at the host.
+  checksum_match=$(awk -v name="$archive_asset_name" '
+    $2 == name { matches = matches + 1; digest = $1 }
+    END { print (matches + 0) " " digest }
+  ' "$checksum_path") \
+    || fail "failed to scan the checksum file for $archive_asset_name"
+  # A count string with no space at all would survive both expansions below
+  # unchanged and read as the single-match case, the one malformed shape that
+  # would proceed rather than fail.
+  case "$checksum_match" in
+    *' '*) ;;
+    *) fail "failed to scan the checksum file for $archive_asset_name" ;;
+  esac
+  checksum_matches=${checksum_match% *}
+  expected_checksum=${checksum_match#* }
+  # String comparisons, not -eq: a count awk failed to produce would make an
+  # arithmetic test error out mid-condition, and both branches here have to end
+  # in either a proven-unique row or a fail.
+  [ "$checksum_matches" != "0" ] || fail "checksum entry not found for $archive_asset_name"
+  [ "$checksum_matches" = "1" ] || fail "duplicate checksum entries for $archive_asset_name"
   # Defence in depth against a later change to the lookup above rather than a
   # reachable input: under awk's default field splitting a record whose $2
   # equals a non-empty name always has a non-empty $1, and an empty asset name

@@ -297,18 +297,27 @@ The MVP supports only SHA-256.
 The checksum file is expected to contain a digest and filename field. Lookup uses exact field equality:
 
 ```sh
-awk -v name="$archive_asset_name" '$2 == name { print $1; found=1; exit } ...'
+awk -v name="$archive_asset_name" '
+  $2 == name { matches = matches + 1; digest = $1 }
+  END { print (matches + 0) " " digest }
+' ...
 ```
 
 The archive asset filename is not treated as a regular expression, glob, or shell pattern.
 
-The digest found by that lookup is checked for shape before the archive is downloaded. It is accepted only when it is exactly 64 characters long and every character is one of `0-9`, `a-f`, or `A-F`. The check uses an explicit character list rather than a named character class or a range, so the accepted set does not shift with the host locale. An accepted digest is then normalized to lowercase.
+The lookup requires exactly one row. It reads the whole checksum file and counts every row whose filename field equals the archive asset name, rather than stopping at the first one, so two rows for the same asset are a hard error instead of a value chosen by row order. Rows for any other asset are not counted, so a Release may publish as many of them as it likes, including duplicates of its own.
+
+That count settles before the digest is inspected, which is what makes duplicate rows report the checksum file's own inconsistency rather than whichever row was reached first: rows that duplicate an asset fail as duplicates whether their digests agree, differ, or are malformed. The installer does not adopt the digest of any of them.
+
+The digest of the single matching row is checked for shape before the archive is downloaded. It is accepted only when it is exactly 64 characters long and every character is one of `0-9`, `a-f`, or `A-F`. The check uses an explicit character list rather than a named character class or a range, so the accepted set does not shift with the host locale. An accepted digest is then normalized to lowercase.
 
 If `sha256sum` exists, the script uses it; otherwise, if `shasum` exists, it runs `shasum -a 256`. Either way the command only computes the archive's digest, and the runtime compares that digest against the normalized value itself, so a checksum file is accepted or rejected identically whichever command the host provides. The comparison is not delegated to `sha256sum -c`, which reports a read or compute failure with the same nonzero status as a real mismatch.
 
 Every checksum failure is a hard error, and each cause is reported as itself rather than collapsing into a mismatch:
 
 - No row for the archive asset filename: `checksum entry not found for <asset>`.
+- Two or more rows for the archive asset filename: `duplicate checksum entries for <asset>`. Neither the duplicated digests nor the offending rows are echoed back; the message names the asset only. The install stops before the archive is downloaded.
+- A checksum file the scan cannot read to the end: `failed to scan the checksum file for <asset>`. A file the host could not read is a different problem from a Release that omitted the row, so it is never reported as a missing entry.
 - A digest field that is not 64 hexadecimal characters: `malformed checksum for <asset>`. The install stops before the archive is downloaded, and the rejected value — release content the installer does not trust — is not echoed back; the message names the asset and the expected shape only.
 - A normalization step that fails on an otherwise well-formed digest: `failed to normalize the expected checksum for <asset>`. Reporting this separately keeps a validated digest from being silently replaced by an empty one.
 - A checksum command that cannot compute the archive's digest: `failed to compute archive checksum`. An unavailable or broken checksum command is a different problem from a bad download, so it is never reported as one.

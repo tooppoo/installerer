@@ -67,7 +67,7 @@ describe("installer generation", () => {
     expect(script).toContain("require_command 'curl'");
     expect(script).toContain("CHECKSUM_COMMAND='sha256sum'");
     expect(script).toContain("CHECKSUM_COMMAND='shasum'");
-    expect(script).toContain('awk -v name="$archive_asset_name" \'$2 == name');
+    expect(script).toContain('awk -v name="$archive_asset_name" \'\n    $2 == name');
     expect(script).toContain(
       'tar -xzf "$archive_path" -C "$extract_dir" -- "$BINARY_PATH_IN_ARCHIVE"',
     );
