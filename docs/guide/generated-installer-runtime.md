@@ -300,7 +300,7 @@ The checksum file is expected to contain a digest and filename field. Lookup use
 awk -v name="$archive_asset_name" '
   $2 == name { matches = matches + 1; digest = $1 }
   END { print (matches + 0) " " digest }
-' ...
+' < "$checksum_path"
 ```
 
 The archive asset filename is not treated as a regular expression, glob, or shell pattern.
@@ -317,7 +317,7 @@ Every checksum failure is a hard error, and each cause is reported as itself rat
 
 - No row for the archive asset filename: `checksum entry not found for <asset>`.
 - Two or more rows for the archive asset filename: `duplicate checksum entries for <asset>`. Neither the duplicated digests nor the offending rows are echoed back; the message names the asset only. The install stops before the archive is downloaded.
-- A checksum file the scan cannot read to the end: `failed to scan the checksum file for <asset>`. A file the host could not read is a different problem from a Release that omitted the row, so it is never reported as a missing entry.
+- A scan that does not complete, because the checksum file could not be read or the count could not be produced: `failed to scan the checksum file for <asset>`. A file the host could not read is a different problem from a Release that omitted the row, so it is never reported as a missing entry.
 - A digest field that is not 64 hexadecimal characters: `malformed checksum for <asset>`. The install stops before the archive is downloaded, and the rejected value — release content the installer does not trust — is not echoed back; the message names the asset and the expected shape only.
 - A normalization step that fails on an otherwise well-formed digest: `failed to normalize the expected checksum for <asset>`. Reporting this separately keeps a validated digest from being silently replaced by an empty one.
 - A checksum command that cannot compute the archive's digest: `failed to compute archive checksum`. An unavailable or broken checksum command is a different problem from a bad download, so it is never reported as one.

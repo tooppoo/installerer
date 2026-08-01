@@ -314,9 +314,13 @@ function assertChecksumVerification(script: string): void {
   // glob, or the URL-encoded path segment — and it counts every matching row
   // instead of stopping at the first, so a duplicated row cannot be resolved by
   // whichever one the file happens to list first (issue #44).
+  // The checksum file is redirected in, never an operand: an operand of the
+  // form identifier=value is a variable assignment to awk, so a $tmpdir-derived
+  // path holding an "=" would leave awk reading standard input instead.
   expect(script).toContain(`awk -v name="$archive_asset_name" '
     $2 == name { matches = matches + 1; digest = $1 }
-    END { print (matches + 0) " " digest }`);
+    END { print (matches + 0) " " digest }
+  ' < "$checksum_path"`);
   expect(script).not.toContain('name="$archive_path_segment"');
   expect(script).not.toMatch(/grep[^\n]*checksum/);
   // An `exit` in the match action would restore the first-row-wins lookup while

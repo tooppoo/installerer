@@ -605,20 +605,27 @@ resolve_expected_checksum() {
   # END { exit 1 } did: an unreadable checksum file or an awk that died partway
   # exits nonzero too, and reporting either as a missing entry points a
   # maintainer at the Release instead of at the host.
-  checksum_match=$(awk -v name="$archive_asset_name" '
+  #
+  # The checksum file is redirected in rather than passed as an operand, for the
+  # same reason require_unique_archive_entry redirects its listing: an operand
+  # of the form identifier=value is a variable assignment to awk, not a file,
+  # and $checksum_path is $tmpdir-derived, so a relative TMPDIR holding an "="
+  # before its first "/" would leave awk with no file to read and scanning the
+  # installer's own standard input instead.
+  checksum_scan=$(awk -v name="$archive_asset_name" '
     $2 == name { matches = matches + 1; digest = $1 }
     END { print (matches + 0) " " digest }
-  ' "$checksum_path") \
+  ' < "$checksum_path") \
     || fail "failed to scan the checksum file for $archive_asset_name"
-  # A count string with no space at all would survive both expansions below
+  # A scan result with no space at all would survive both expansions below
   # unchanged and read as the single-match case, the one malformed shape that
   # would proceed rather than fail.
-  case "$checksum_match" in
+  case "$checksum_scan" in
     *' '*) ;;
     *) fail "failed to scan the checksum file for $archive_asset_name" ;;
   esac
-  checksum_matches=${checksum_match% *}
-  expected_checksum=${checksum_match#* }
+  checksum_matches=${checksum_scan% *}
+  expected_checksum=${checksum_scan#* }
   # String comparisons, not -eq: a count awk failed to produce would make an
   # arithmetic test error out mid-condition, and both branches here have to end
   # in either a proven-unique row or a fail.
