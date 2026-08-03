@@ -147,6 +147,8 @@ The checksum file is expected to contain SHA-256 digests in this form:
 
 The filename must exactly match the archive asset filename generated from the config. The generated installer uses exact filename equality for lookup. It does not treat the filename as a regex, glob, or shell pattern.
 
+The checksum file must contain exactly one row for each archive asset filename. Two or more rows naming the same asset stop the install rather than being resolved by row order, even when their digests are identical. Rows naming any other file are ignored, so a checksum file may list as many other assets as the release publishes. See [the runtime's checksum verification](./generated-installer-runtime.md#checksum-verification) for the errors this produces.
+
 Checksum verification is mandatory before installation.
 
 Checksum verification detects download corruption and inconsistencies among release assets. It does not prove maintainer identity, release asset authenticity, supply-chain provenance, or immutability of an already-published GitHub Release asset. See [the checksum verification guarantees and limits](./install-semantics.md#checksum-contract) for what verification runs against in each install mode.

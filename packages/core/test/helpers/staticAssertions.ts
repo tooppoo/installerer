@@ -311,10 +311,35 @@ function withoutComments(script: string): string {
 
 function assertChecksumVerification(script: string): void {
   // Lookup is exact string equality on the raw asset name — never a regex,
-  // glob, or the URL-encoded path segment.
-  expect(script).toContain('awk -v name="$archive_asset_name" \'$2 == name');
+  // glob, or the URL-encoded path segment — and it counts every matching row
+  // instead of stopping at the first, so a duplicated row cannot be resolved by
+  // whichever one the file happens to list first (issue #44).
+  // The checksum file is redirected in, never an operand: an operand of the
+  // form identifier=value is a variable assignment to awk, so a $tmpdir-derived
+  // path holding an "=" would leave awk reading standard input instead.
+  expect(script).toContain(`awk -v name="$archive_asset_name" '
+    $2 == name { matches = matches + 1; digest = $1 }
+    END { print (matches + 0) " " digest }
+  ' < "$checksum_path"`);
   expect(script).not.toContain('name="$archive_path_segment"');
   expect(script).not.toMatch(/grep[^\n]*checksum/);
+  // An `exit` in the match action would restore the first-row-wins lookup while
+  // leaving every other assertion here satisfied.
+  expect(withoutComments(script)).not.toMatch(/\$2 == name[^\n]*\bexit\b/);
+
+  // The count is what decides missing / unique / duplicate, and it decides
+  // before the token reaches format validation: duplicated rows fail as
+  // duplicates whether their checksums agree, differ, or are malformed.
+  expect(script).toContain(
+    `  [ "$checksum_matches" != "0" ] || fail "checksum entry not found for $archive_asset_name"
+  [ "$checksum_matches" = "1" ] || fail "duplicate checksum entries for $archive_asset_name"`,
+  );
+  expect(script.indexOf('fail "duplicate checksum entries')).toBeLessThan(
+    script.indexOf('fail "malformed checksum for'),
+  );
+  // A checksum file awk could not read is a host problem, not a Release with a
+  // missing row; the two must not collapse back into one message.
+  expect(script).toContain('fail "failed to scan the checksum file for $archive_asset_name"');
 
   // Both backends compute a digest for the runtime to compare itself. Handing
   // the comparison to `sha256sum -c` would report a read or compute failure

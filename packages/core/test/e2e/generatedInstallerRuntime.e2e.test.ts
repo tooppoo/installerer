@@ -611,6 +611,104 @@ describe.each(CHECKSUM_BACKENDS)(
 );
 
 /**
+ * A second checksum row for the target asset makes the Release artifact itself
+ * inconsistent, so the install stops instead of resolving the ambiguity by row
+ * order (issue #44). Each case below serves the real archive under a real
+ * digest: an install that reached the transfer would otherwise succeed, so the
+ * absent archive request is the runtime refusing to proceed, not a fixture gap.
+ */
+describe("duplicate checksum rows (issue #44)", () => {
+  const archive = buildArchive("tar.gz", [{ path: "bin/demo", content: PINNED_BINARY }]);
+  const assetName = "demo_v1.0.0_linux_x86_64.tar.gz";
+  const pinArgs = ["--version", "v1.0.0"];
+  const digest = sha256Hex(archive);
+  const checksumRequest = `/${OWNER}/${REPO}/releases/download/v1.0.0/${CHECKSUM_FILE_NAME}`;
+  const archiveRequest = `/${OWNER}/${REPO}/releases/download/v1.0.0/${assetName}`;
+
+  function serveChecksumFile(content: string): void {
+    server.setTaggedRelease(OWNER, REPO, "v1.0.0", {
+      [CHECKSUM_FILE_NAME]: content,
+      [assetName]: archive,
+    });
+  }
+
+  test.each([
+    {
+      duplication: "identical digests",
+      rows: `${digest}  ${assetName}\n${digest}  ${assetName}\n`,
+    },
+    {
+      duplication: "differing digests",
+      rows: `${digest}  ${assetName}\n${"0".repeat(64)}  ${assetName}\n`,
+    },
+    {
+      // The count has to settle before format validation, or this file would be
+      // reported by whichever row the lookup happened to reach first.
+      duplication: "a valid row and a malformed row",
+      rows: `${digest}  ${assetName}\nnot-a-digest  ${assetName}\n`,
+    },
+    {
+      duplication: "a malformed row ahead of a valid row",
+      rows: `not-a-digest  ${assetName}\n${digest}  ${assetName}\n`,
+    },
+  ])("$duplication for the target asset fail as duplicates", async ({ rows }) => {
+    serveChecksumFile(rows);
+
+    const env = createInstallerRunEnv();
+    const existing = placeExistingBinary(env.defaultInstallDir, "demo", "existing binary\n");
+    const run = await env.run(testScript(WITH_VERSION_CONFIG), { args: pinArgs });
+
+    expect(run.status).toBe(1);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toContain(`duplicate checksum entries for ${assetName}`);
+    // A structurally inconsistent checksum file is its own diagnosis, never a
+    // missing row, a malformed value, or a tampered download.
+    expect(run.stderr).not.toContain("checksum entry not found");
+    expect(run.stderr).not.toContain("malformed checksum");
+    expect(run.stderr).not.toContain("archive checksum mismatch");
+    expect(run.stderr).not.toContain("failed to scan the checksum file");
+    // No archive request, so nothing was downloaded, extracted, or placed.
+    expectRequests([checksumRequest]);
+    expect(run.stderr).not.toContain("failed to extract");
+    expect(readFileSync(existing, "utf8")).toBe("existing binary\n");
+    expect(run.leftoverTmpEntries).toEqual([]);
+  });
+
+  test("duplicated rows for unrelated assets do not block a single matching row", async () => {
+    const unrelated = "other_v1.0.0_linux_x86_64.tar.gz";
+    serveChecksumFile(
+      `${"0".repeat(64)}  ${unrelated}\n${digest}  ${assetName}\n${"1".repeat(64)}  ${unrelated}\n`,
+    );
+
+    const env = createInstallerRunEnv();
+    const run = await env.run(testScript(WITH_VERSION_CONFIG), { args: pinArgs });
+
+    expect(run.stdout).toBe("");
+    expect(run.status).toBe(0);
+    expectInstalledBinary(env.defaultInstallDir, "demo", PINNED_BINARY);
+    expectRequests([checksumRequest, archiveRequest]);
+    expect(run.leftoverTmpEntries).toEqual([]);
+  });
+
+  test("a row whose filename merely contains the asset name is not a second match", async () => {
+    // Field equality, not substring or prefix matching, is what decides the
+    // count: a `.sig` sibling row would otherwise make every Release that
+    // publishes one unusable.
+    serveChecksumFile(
+      `${digest}  ${assetName}\n${"0".repeat(64)}  ${assetName}.sig\n${"1".repeat(64)}  prefix-${assetName}\n`,
+    );
+
+    const env = createInstallerRunEnv();
+    const run = await env.run(testScript(WITH_VERSION_CONFIG), { args: pinArgs });
+
+    expect(run.stdout).toBe("");
+    expect(run.status).toBe(0);
+    expectInstalledBinary(env.defaultInstallDir, "demo", PINNED_BINARY);
+    expectRequests([checksumRequest, archiveRequest]);
+  });
+});
+
+/**
  * Both backends must classify a compute failure the same way. The sha256sum
  * case is the one that regresses silently: delegating the compare to
  * `sha256sum -c` passes every other test here while reporting a broken command
